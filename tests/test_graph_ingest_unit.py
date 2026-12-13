@@ -1,11 +1,12 @@
-"""GraphStore.ingest_buffer writes one buffer in dependency order inside one transaction.
+"""GraphStore writes (ingest_buffer, upsert_rel) checked against a recording fake pool.
 
-Runs against a recording fake pool, so the order of statements and the commit/rollback
-behaviour are checked without Oracle (test_graph.py covers the real database).
+The order of statements, commit/rollback and the REL merge rules are checked without
+Oracle (test_graph.py covers the real database).
 """
 
 from __future__ import annotations
 
+import json
 import re
 
 import oracledb
@@ -54,15 +55,25 @@ class _Cursor:
         out = binds.get("id")
         if isinstance(out, _Var):
             out.value = f"id{len(self._conn.statements)}".encode()
+        if statement == ("Rel", "UPDATE"):
+            self._conn.rel_updates.append(binds)
 
     def fetchone(self):
-        return None  # nothing exists yet: every upsert takes its INSERT branch
+        if self._conn.statements[-1] == ("Rel", "SELECT"):
+            return self._conn.existing_rel
+        return None  # nothing else exists yet: every upsert takes its INSERT branch
 
 
 class _Conn:
-    def __init__(self, fail_on: tuple[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        fail_on: tuple[str, str] | None = None,
+        existing_rel: tuple | None = None,
+    ) -> None:
         self.fail_on = fail_on
+        self.existing_rel = existing_rel  # (id, base_weight, support_props, axis_counts, axis)
         self.statements: list[tuple[str, str]] = []
+        self.rel_updates: list[dict] = []
         self.events: list[str] = []
 
     def __enter__(self) -> _Conn:
@@ -147,3 +158,54 @@ def test_failed_write_rolls_back_the_buffer_and_never_ledgers_it():
 
     assert conn.events == ["rollback"]
     assert not _positions(conn.statements, "Ingest_Ledger")
+
+
+def _merge(
+    existing_props,
+    existing_counts,
+    axis,
+    *,
+    old_weight=0.5,
+    new_weight=0.5,
+    new_prop=b"new",
+):
+    """Upsert one assertion onto an existing REL row and return the values written back."""
+    row = (b"rel", old_weight, list(existing_props), dict(existing_counts), "causal")
+    conn = _Conn(existing_rel=row)
+    _store(conn).upsert_rel(
+        b"src",
+        b"dst",
+        predicate="p",
+        ontology_axis=axis,
+        base_weight=new_weight,
+        support_prop_id=new_prop,
+    )
+    (written,) = conn.rel_updates
+    return written["a"], json.loads(written["counts"]), json.loads(written["props"]), written["bw"]
+
+
+def test_rel_axis_is_the_most_voted_and_a_tie_goes_to_the_latest_assertion():
+    # temporal ties with causal after this vote: the assertion being merged wins the tie
+    axis, counts, _, _ = _merge([], {"temporal": 1, "causal": 2}, "temporal")
+    assert (axis, counts) == ("temporal", {"temporal": 2, "causal": 2})
+
+    # causal still leads 3 to 2 after the vote: a newer, differing assertion does not flip the axis
+    axis, counts, _, _ = _merge([], {"causal": 3, "temporal": 1}, "temporal")
+    assert (axis, counts) == ("causal", {"causal": 3, "temporal": 2})
+
+
+def test_rel_support_propositions_are_deduplicated_and_capped_to_the_latest_hundred():
+    props = [f"{i:04d}" for i in range(100)]
+
+    # a new id is appended and the oldest one falls off, keeping 100
+    _, _, merged, _ = _merge(props, {"causal": 100}, "causal", new_prop=b"x")
+    assert merged == [*props[1:], b"x".hex()]
+
+    # an id that is already recorded changes nothing
+    _, _, merged, _ = _merge(props, {"causal": 100}, "causal", new_prop=bytes.fromhex("0001"))
+    assert merged == props
+
+
+def test_rel_base_weight_is_the_mean_of_old_and_new_assertions():
+    *_, weight = _merge([], {"causal": 1}, "causal", old_weight=0.4, new_weight=0.8)
+    assert weight == pytest.approx(0.6)
