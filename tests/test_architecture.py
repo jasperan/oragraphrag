@@ -79,6 +79,5 @@ def test_boundary_scans_still_see_what_they_guard():
     modules = _parsed_modules()
     assert _imports_oracledb(modules["graph.py"])
     for name in _HANDLE_BORROWERS:
-        assert _borrowed_handles(modules[name]), (
-            f"{name} no longer borrows the store's connection: drop it from _HANDLE_BORROWERS"
-        )
+        borrows = _borrowed_handles(modules[name])
+        assert borrows, f"{name} no longer borrows from the store: drop it from _HANDLE_BORROWERS"
