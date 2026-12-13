@@ -159,10 +159,10 @@ def assemble_propositions(
 
     Contract: graph evidence is REQUIRED. A proposition whose supporting
     edges all have zero activation is excluded from the result, even when
-    seed_sim is high. This enforces spec §6 Step 5's intent — the
-    assembled propositions are surfaced by the reweighted graph walk, not
-    by pure vector matches. Pure-vector-only retrieval is handled by the
-    orchestrator's seed retrieval, BEFORE the graph walk runs.
+    seed_sim is high. The assembled propositions are surfaced by the
+    reweighted graph walk, not by pure vector matches. Pure-vector-only
+    retrieval is handled by the orchestrator's seed retrieval, BEFORE the
+    graph walk runs.
     """
     prop_score: dict[bytes, float] = {}
     for e in edges:

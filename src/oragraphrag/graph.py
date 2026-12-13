@@ -333,13 +333,13 @@ class GraphStore:
         our INSERT) the @retry decorator restarts the whole method from a
         fresh SELECT, where the row will now be found and updated instead.
 
-        Simplified vs. the plan's literal MERGE: we do a SELECT-then-INSERT/UPDATE
-        in Python so we can mutate the JSON arrays (support_propositions,
-        support_axis_counts) without depending on JSON_ARRAY_APPEND / JSON_TABLE
-        functions that are not uniformly available across 23ai builds. The
-        most-frequent-axis resolution logic is implemented here in Python so
-        it lives in one place and is testable. Behavior matches the spec §5 step 5:
-        if axes disagree, the most-frequent axis wins; ties broken by most-recent.
+        We do a SELECT-then-INSERT/UPDATE in Python rather than a MERGE so we
+        can mutate the JSON arrays (support_propositions, support_axis_counts)
+        without depending on JSON_ARRAY_APPEND / JSON_TABLE functions that are
+        not uniformly available across 23ai builds. The most-frequent-axis
+        resolution logic is implemented here in Python so it lives in one place
+        and is testable: if axes disagree, the most-frequent axis wins; ties
+        broken by most-recent.
         """
         sp_hex = support_prop_id.hex()
         # FOR UPDATE serializes concurrent writers on the same triple.
@@ -396,8 +396,7 @@ class GraphStore:
 
         axis_counts[ontology_axis] = int(axis_counts.get(ontology_axis, 0)) + 1
 
-        # Most-frequent axis wins; ties broken by current-call assertion
-        # (matches spec §5 step 5).
+        # Most-frequent axis wins; ties broken by current-call assertion.
         best_axis = ontology_axis
         best_count = axis_counts[ontology_axis]
         for k, v in axis_counts.items():

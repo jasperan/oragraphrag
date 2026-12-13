@@ -108,7 +108,7 @@ def test_graphify_runs_to_completion(env):
     With a 270M-param model like gemma3:270m the proposition extractor
     typically can't produce schema-conforming JSON, so all buffers may end
     up in the failure log. That's the expected behavior of the skip-and-log
-    path from spec §11 / Task 8 — the pipeline must NOT abort.
+    path in the ingest pipeline — the pipeline must NOT abort.
 
     With a larger model (gemma3:4b, qwen3.5:35b-a3b, Grok 4.3) the same
     test verifies non-zero entities/propositions.
