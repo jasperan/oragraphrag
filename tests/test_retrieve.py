@@ -70,6 +70,31 @@ def test_amplitudes_beta_shifts_baseline():
         assert low[axis] < 0.5
 
 
+def test_amplitude_is_sigmoid_of_alpha_times_cosine_plus_beta():
+    """amp = sigmoid(alpha * cos(q, axis) + beta); cosine, so vector lengths do not matter."""
+    q = np.array([3.0, 4.0, 0.0, 0.0, 0.0], dtype=np.float32)  # |q| = 5, cos = 0.6 / 0.8
+    axes = {
+        "causal": np.array([2.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float32),
+        "taxonomic": np.array([0.0, 0.5, 0.0, 0.0, 0.0], dtype=np.float32),
+        "temporal": np.array([3.0, 4.0, 0.0, 0.0, 0.0], dtype=np.float32),
+        "definitional": np.array([-4.0, 3.0, 0.0, 0.0, 0.0], dtype=np.float32),
+        "exemplification": np.array([-3.0, -4.0, 0.0, 0.0, 0.0], dtype=np.float32),
+    }
+    cosines = {
+        "causal": 0.6,
+        "taxonomic": 0.8,
+        "temporal": 1.0,
+        "definitional": 0.0,
+        "exemplification": -1.0,
+    }
+    alpha, beta = 5.0, -1.5
+    amps = compute_amplitudes(q, axes, alpha=alpha, beta=beta)
+    assert list(amps) == list(cosines)  # fixed axis order
+    for axis, cos in cosines.items():
+        expected = 1.0 / (1.0 + np.exp(-(alpha * cos + beta)))
+        assert amps[axis] == pytest.approx(expected, abs=1e-6), axis
+
+
 # ----- reweight_edges -----
 
 
