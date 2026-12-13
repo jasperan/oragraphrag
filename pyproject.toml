@@ -59,7 +59,7 @@ markers = [
 asyncio_mode = "auto"
 pythonpath = ["src"]
 testpaths = ["tests"]
-addopts = "--import-mode=importlib"
+addopts = "--import-mode=importlib -m 'not oracle and not llm'"
 
 [tool.ruff]
 line-length = 100
