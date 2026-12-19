@@ -91,10 +91,9 @@ class QueryPipeline:
             alpha=self.cfg.retrieval.amplitude.alpha,
             beta=self.cfg.retrieval.amplitude.beta,
         )
-        # Degenerate-amplitude fallback (spec §6 Step 3 + §11). If every
-        # axis amplitude is saturated at one extreme, the query carries no
-        # differential signal across axes -- fall back to uniform 1.0 so
-        # PR runs on base weights alone.
+        # Degenerate-amplitude fallback. If every axis amplitude is saturated at
+        # one extreme, the query carries no differential signal across axes --
+        # fall back to uniform 1.0 so PR runs on base weights alone.
         if all(a < 0.05 for a in amps.values()) or all(a > 0.95 for a in amps.values()):
             amps = dict.fromkeys(amps, 1.0)
         reweighted = reweight_edges(edges, amps)

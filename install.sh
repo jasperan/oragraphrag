@@ -2,8 +2,8 @@
 # OraGraphRAG one-shot setup script.
 #
 # This sets up the conda env, installs the package, optionally brings up the
-# Oracle 23ai Free container, and applies the two operator fixes documented
-# in the plan (vector_memory_size + USERS tablespace) so init-db succeeds.
+# Oracle 23ai Free container, and applies the two operator fixes the
+# :latest-lite image needs (vector_memory_size + USERS tablespace) so init-db succeeds.
 
 set -euo pipefail
 
@@ -71,6 +71,10 @@ if [ "${ORAGRAPHRAG_SETUP_ORACLE:-0}" = "1" ]; then
     fi
   done
 
+  # The :latest-lite image is not ready for VECTOR + HNSW as shipped:
+  # - vector_memory_size defaults to 0, so CREATE VECTOR INDEX fails with ORA-51962;
+  # - the default SYSTEM tablespace is not ASSM, so a VECTOR column fails with ORA-43853
+  #   until ORAGRAPH has a USERS tablespace with SEGMENT SPACE MANAGEMENT AUTO.
   info "applying operator-setup fixes (vector_memory_size, USERS tablespace, ORAGRAPH user)"
   docker exec -i oragraphrag-oracle sqlplus -S "system/${ORACLE_PASSWORD}@//localhost:1521/FREEPDB1" <<SQL || true
 -- Enable VECTOR memory pool (required for HNSW indexes).

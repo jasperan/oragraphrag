@@ -346,8 +346,8 @@ async def test_pipeline_concurrency_bounded_by_config():
 
 @pytest.mark.asyncio
 async def test_pipeline_one_bad_buffer_does_not_abort_the_rest(tmp_path, monkeypatch):
-    """Spec §11: on extractor failure, log to logs/extract-failures.jsonl
-    and continue with the next buffer."""
+    """On extractor failure, log to logs/extract-failures.jsonl and continue
+    with the next buffer."""
 
     monkeypatch.chdir(tmp_path)
 

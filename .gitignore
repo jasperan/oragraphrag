@@ -60,3 +60,16 @@ cwallet.sso
 .claude/settings.local.json
 .claude/launch.json
 .codex
+.omo/
+.ckg/
+.smart_goal_state.json
+
+# pyvis vendored assets written to the working directory by viz.render_subgraph_html
+/lib/
+
+# Claude-generated output and planning scratch files
+dogfood-output/
+.playwright-mcp/
+task_plan.md
+findings.md
+progress.md

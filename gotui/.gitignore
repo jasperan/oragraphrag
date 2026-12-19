@@ -1,0 +1,2 @@
+# go build output (binary is named after the module directory)
+/gotui
