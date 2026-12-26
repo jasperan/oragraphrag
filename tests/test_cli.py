@@ -1,3 +1,4 @@
+from typer import unstyle
 from typer.testing import CliRunner
 
 from oragraphrag.cli import app
@@ -24,7 +25,7 @@ def test_query_dry_run_does_not_touch_db_or_llm():
 def test_query_help_lists_required_args_and_options():
     result = runner.invoke(app, ["query", "--help"])
     assert result.exit_code == 0
-    out = result.stdout.lower()
+    out = unstyle(result.stdout).lower()
     # Question is a positional; --dry-run and --config are options.
     assert "question" in out
     assert "--dry-run" in out
@@ -40,13 +41,13 @@ def test_graphify_help_takes_folder_argument():
 def test_init_db_help_has_rebuild_flag():
     result = runner.invoke(app, ["init-db", "--help"])
     assert result.exit_code == 0
-    assert "--rebuild" in result.stdout
+    assert "--rebuild" in unstyle(result.stdout)
 
 
 def test_bench_help_shows_suite_and_systems_options():
     result = runner.invoke(app, ["bench", "--help"])
     assert result.exit_code == 0
-    out = result.stdout.lower()
+    out = unstyle(result.stdout).lower()
     assert "--suite" in out
     assert "--systems" in out
 
