@@ -10,7 +10,7 @@ from oragraphrag.config import Config
 
 async def run(question: str, cfg: Config) -> dict:
     from oragraphrag.bench.record import result_record
-    from oragraphrag.embed import Embedder, build_axis_vectors
+    from oragraphrag.embed import Embedder
     from oragraphrag.embed_backends import build_embed_backend
     from oragraphrag.graph import GraphStore
     from oragraphrag.llm import LLM
@@ -20,7 +20,7 @@ async def run(question: str, cfg: Config) -> dict:
     store.connect()
     try:
         emb = Embedder(cfg, backend=build_embed_backend(cfg, store))
-        axes = await build_axis_vectors(emb)
+        axes = store.axis_vectors()
         async with LLM(cfg) as llm:
             pipeline = QueryPipeline(
                 cfg=cfg, graph=store, embedder=emb, llm=llm, axis_vectors=axes

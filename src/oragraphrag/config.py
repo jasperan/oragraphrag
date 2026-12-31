@@ -12,7 +12,7 @@ from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, Settings
 
 class OciGrokConfig(BaseModel):
     compartment_ocid: str = ""
-    model: str = "xai.grok-4.7"
+    model: str = "xai.grok-4.3"
     region: str = "us-chicago-1"
 
 
@@ -26,7 +26,7 @@ class LlmConfig(BaseModel):
     oci_grok: OciGrokConfig = Field(default_factory=OciGrokConfig)
     ollama: OllamaConfig = Field(default_factory=OllamaConfig)
     fallback_on_outage: bool = False
-    request_timeout_s: float = 60.0
+    request_timeout_s: float = 180.0
     max_retries: int = 5
 
 

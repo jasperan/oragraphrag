@@ -16,6 +16,7 @@ from tenacity import (
     wait_random_exponential,
 )
 
+from oragraphrag.axes import AXIS_DESCRIPTIONS
 from oragraphrag.config import Config
 from oragraphrag.ingest_records import IngestUnit, IngestWriteStats
 
@@ -153,7 +154,7 @@ class GraphStore:
 
     def close(self) -> None:
         if self._pool is not None:
-            self._pool.close()
+            self._pool.close(force=True)
             self._pool = None
 
     def _conn(self):
@@ -206,7 +207,7 @@ class GraphStore:
                         "INSERT INTO Ontology_Axis (name, description, axis_embedding) "
                         "VALUES (:n, :d, :v)",
                         n=name,
-                        d=name,
+                        d=AXIS_DESCRIPTIONS.get(name, name),
                         v=_vec(vec),
                     )
                 c.commit()
@@ -255,6 +256,12 @@ class GraphStore:
         if tail:
             out.append(tail.rstrip(";").rstrip())
         return [s for s in out if s]
+
+    def axis_vectors(self) -> dict[str, list[float]]:
+        """The ontology axis vectors stored by `init_db`."""
+        with self._conn() as c, c.cursor() as cur:
+            cur.execute("SELECT name, axis_embedding FROM Ontology_Axis")
+            return {name: list(vec) for name, vec in cur.fetchall()}
 
     def list_tables(self) -> list[str]:
         with self._conn() as c, c.cursor() as cur:
@@ -528,7 +535,7 @@ class GraphStore:
         try:
             return self._ingest_buffer_once(unit)
         except oracledb.DatabaseError as e:
-            raise GraphStoreError("failed to ingest buffer atomically") from e
+            raise GraphStoreError(f"failed to ingest buffer atomically: {e}") from e
 
     @retry(
         retry=retry_if_exception_type(oracledb.IntegrityError),

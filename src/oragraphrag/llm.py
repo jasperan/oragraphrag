@@ -22,6 +22,7 @@ from tenacity import (
 )
 
 from oragraphrag.config import Config, OciGrokConfig, OllamaConfig
+from oragraphrag.extract import strip_markdown_fence
 
 
 class LLMError(RuntimeError):
@@ -71,7 +72,7 @@ class OllamaBackend:
         content = resp.json()["message"]["content"]
         if schema is not None:
             try:
-                return json.loads(content)
+                return json.loads(strip_markdown_fence(content))
             except json.JSONDecodeError as e:
                 raise LLMError(f"ollama returned non-JSON when schema requested: {e}") from e
         return content
@@ -106,8 +107,9 @@ class OciGrokBackend:
     OCI on-demand chat endpoint.
     """
 
-    def __init__(self, cfg: OciGrokConfig):
+    def __init__(self, cfg: OciGrokConfig, timeout_s: float = 60.0):
         self.cfg = cfg
+        self._timeout_s = timeout_s
         self._client = None
         self._compartment_id: str | None = None
         self._region: str | None = None
@@ -140,6 +142,7 @@ class OciGrokBackend:
                 signer=signer,
                 service_endpoint=endpoint,
                 retry_strategy=oci.retry.NoneRetryStrategy(),
+                timeout=(10.0, self._timeout_s),
             )
         except Exception:
             profile = os.environ.get("OCI_CONFIG_PROFILE", "DEFAULT")
@@ -151,6 +154,7 @@ class OciGrokBackend:
                 config=oci_config,
                 service_endpoint=endpoint,
                 retry_strategy=oci.retry.NoneRetryStrategy(),
+                timeout=(10.0, self._timeout_s),
             )
 
         if not self._compartment_id:
@@ -184,7 +188,7 @@ class OciGrokBackend:
             api_format="GENERIC",
             messages=[user_msg],
             temperature=temperature,
-            max_tokens=4096,
+            max_tokens=16384,
             is_stream=False,
             top_p=1.0,
         )
@@ -198,11 +202,13 @@ class OciGrokBackend:
         except oci.exceptions.ServiceError as e:
             kind = LLMConfigError if e.status in (400, 401, 403, 404) else LLMError
             raise kind(f"OCI {e.status} for model {self.cfg.model!r}: {e.message}") from e
+        except oci.exceptions.RequestException as e:
+            raise LLMError(f"no answer from OCI within {self._timeout_s:.0f}s or no network") from e
         # Response shape: resp.data.chat_response.choices[0].message.content[0].text
         text = resp.data.chat_response.choices[0].message.content[0].text
         if schema is not None:
             try:
-                return json.loads(text)
+                return json.loads(strip_markdown_fence(text))
             except json.JSONDecodeError as e:
                 raise LLMError(f"oci_grok returned non-JSON when schema requested: {e}") from e
         return text
@@ -245,7 +251,7 @@ class LLM:
                 http=self._http,
             )
         if provider == "oci_grok":
-            return OciGrokBackend(self.cfg.llm.oci_grok)
+            return OciGrokBackend(self.cfg.llm.oci_grok, self.cfg.llm.request_timeout_s)
         raise LLMError(f"unsupported provider: {provider}")
 
     async def complete(

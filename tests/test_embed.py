@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from oragraphrag.axes import ONTOLOGY_AXIS_NAMES
+from oragraphrag.axes import AXIS_QUESTIONS, ONTOLOGY_AXIS_NAMES
 from oragraphrag.config import Config
 from oragraphrag.embed import Embedder, build_axis_vectors
 
@@ -30,14 +30,16 @@ def test_axis_names_are_five_in_order():
 
 
 @pytest.mark.asyncio
-async def test_build_axis_vectors_uses_canonical_descriptions():
+async def test_build_axis_vectors_embeds_every_example_question_in_one_batch():
     emb = _StubEmbedder()
     vecs = await build_axis_vectors(emb)
     assert set(vecs.keys()) == set(ONTOLOGY_AXIS_NAMES)
     assert all(v.shape == (384,) for v in vecs.values())
-    # All five axes embedded in one batch call:
-    assert len(emb.calls) == 1
-    assert len(emb.calls[0]) == 5
+    assert emb.calls == [[q for n in ONTOLOGY_AXIS_NAMES for q in AXIS_QUESTIONS[n]]]
+    # Centred on what the axes share, and unit length.
+    mat = np.stack([vecs[n] for n in ONTOLOGY_AXIS_NAMES])
+    assert np.allclose(np.linalg.norm(mat, axis=1), 1.0, atol=1e-5)
+    assert (mat @ mat.T)[~np.eye(5, dtype=bool)].mean() < 0
 
 
 def test_embedder_l2_normalize_static_method():

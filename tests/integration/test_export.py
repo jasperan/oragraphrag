@@ -5,9 +5,39 @@ from __future__ import annotations
 import json
 import subprocess
 
+import live
 import pytest
 
+from oragraphrag.graph import GraphStore
+from oragraphrag.ingest_records import IngestEntity, IngestProposition, IngestTriple, IngestUnit
+
 pytestmark = [pytest.mark.oracle]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def graph_with_two_sources():
+    """The export needs rows of its own: it used to rely on what other tests left behind."""
+    store = GraphStore(live.config())
+    store.connect()
+    store.init_db(rebuild=True, axis_vectors={})
+    for sid in ("src_one", "src_two"):
+        store.ingest_buffer(
+            IngestUnit(
+                doc_id=f"{sid}.md",
+                section_path="s",
+                span_hashes=(sid,),
+                source_id=sid,
+                entities=tuple(IngestEntity(n, "concept", [0.5] * live.DIM) for n in ("a", "b")),
+                propositions=(
+                    IngestProposition(
+                        text=f"a enables b, says {sid}",
+                        embedding=[0.5] * live.DIM,
+                        triples=(IngestTriple("a", "enables", "b", "causal", 0.9),),
+                    ),
+                ),
+            )
+        )
+    store.close()
 
 
 def _run_cli(args, cwd, timeout=180):
@@ -24,17 +54,7 @@ def _run_cli(args, cwd, timeout=180):
 
 def _write_cfg(tmp_path):
     cfg_path = tmp_path / "config.yaml"
-    cfg_path.write_text(
-        "embeddings:\n"
-        "  provider: ollama\n"
-        "  ollama:\n"
-        "    model: nomic-embed-text\n"
-        "  dim: 768\n"
-        "oracle:\n"
-        "  username: ORAGRAPH\n"
-        "  password: Welcome12345*\n"
-        "  dsn: localhost:1521/FREEPDB1\n"
-    )
+    live.write_config(cfg_path)
     return cfg_path
 
 

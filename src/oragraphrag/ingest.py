@@ -30,6 +30,9 @@ from pypdf import PdfReader
 # content. Still safely under any modern LLM context window.
 _TOKEN_APPROX = 4
 
+# Width of the section columns in schema.sql.
+_MAX_SECTION_PATH = 1024
+
 
 @dataclass(slots=True)
 class Span:
@@ -139,7 +142,8 @@ def _parse_markdown(text: str, rel: str) -> Iterator[Span]:
         buf.clear()
         if not text:
             return None
-        return Span(doc_id=rel, section_path=" / ".join(section_stack), text=text)
+        section = " / ".join(section_stack)[:_MAX_SECTION_PATH]
+        return Span(doc_id=rel, section_path=section, text=text)
 
     i = 0
     while i < len(tokens):

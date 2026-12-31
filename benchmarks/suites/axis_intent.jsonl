@@ -1,0 +1,50 @@
+{"question": "Why does a query slow down when statistics are stale?", "axis": "causal"}
+{"question": "What happens if I insert a vector with the wrong dimension?", "axis": "causal"}
+{"question": "What leads to a deadlock between two sessions?", "axis": "causal"}
+{"question": "How does compression affect scan speed?", "axis": "causal"}
+{"question": "What makes an index unusable?", "axis": "causal"}
+{"question": "Why did my container run out of memory?", "axis": "causal"}
+{"question": "What is the effect of raising the target accuracy?", "axis": "causal"}
+{"question": "Which setting triggers a full table scan?", "axis": "causal"}
+{"question": "What breaks when the wallet expires?", "axis": "causal"}
+{"question": "What does enabling parallelism result in?", "axis": "causal"}
+{"question": "What kinds of vector indexes are there?", "axis": "taxonomic"}
+{"question": "Is a duality view a type of view?", "axis": "taxonomic"}
+{"question": "Which category does IVF belong to?", "axis": "taxonomic"}
+{"question": "What family of algorithms does PageRank fall under?", "axis": "taxonomic"}
+{"question": "List the types of joins.", "axis": "taxonomic"}
+{"question": "Is INT8 a vector format?", "axis": "taxonomic"}
+{"question": "What class of error is ORA-00942?", "axis": "taxonomic"}
+{"question": "Which subtypes of partitioning exist?", "axis": "taxonomic"}
+{"question": "Are materialized views a kind of table?", "axis": "taxonomic"}
+{"question": "What group of functions is VECTOR_DISTANCE part of?", "axis": "taxonomic"}
+{"question": "When was the VECTOR datatype introduced?", "axis": "temporal"}
+{"question": "Which release came after 21c?", "axis": "temporal"}
+{"question": "What replaced the old text index?", "axis": "temporal"}
+{"question": "Since which version are property graphs supported?", "axis": "temporal"}
+{"question": "Is DBMS_JOB deprecated now?", "axis": "temporal"}
+{"question": "What must run before the index is built?", "axis": "temporal"}
+{"question": "What changed between 19c and 26ai?", "axis": "temporal"}
+{"question": "When will support for 19c end?", "axis": "temporal"}
+{"question": "What is the order of steps in an upgrade?", "axis": "temporal"}
+{"question": "Which feature preceded JSON duality views?", "axis": "temporal"}
+{"question": "What is HNSW?", "axis": "definitional"}
+{"question": "What does PGQL stand for?", "axis": "definitional"}
+{"question": "Define cosine distance.", "axis": "definitional"}
+{"question": "What is the meaning of target accuracy?", "axis": "definitional"}
+{"question": "What does ACID mean?", "axis": "definitional"}
+{"question": "What is a property graph?", "axis": "definitional"}
+{"question": "Explain the term embedding.", "axis": "definitional"}
+{"question": "What is a tablespace?", "axis": "definitional"}
+{"question": "What does IVF refer to?", "axis": "definitional"}
+{"question": "What is a proposition in this system?", "axis": "definitional"}
+{"question": "Show me an example of a vector query.", "axis": "exemplification"}
+{"question": "Can you give a sample CREATE TABLE with a VECTOR column?", "axis": "exemplification"}
+{"question": "What are some instances of distance metrics?", "axis": "exemplification"}
+{"question": "Give me an example of a duality view.", "axis": "exemplification"}
+{"question": "How would a typical RAG query look in practice?", "axis": "exemplification"}
+{"question": "Name a few embedding models one could use.", "axis": "exemplification"}
+{"question": "Demonstrate chunking a document.", "axis": "exemplification"}
+{"question": "What is an example of a graph pattern match?", "axis": "exemplification"}
+{"question": "Illustrate how an entity links to a proposition.", "axis": "exemplification"}
+{"question": "Give a concrete case where IVF is a good fit.", "axis": "exemplification"}

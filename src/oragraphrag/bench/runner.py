@@ -18,7 +18,7 @@ from pathlib import Path
 from oragraphrag.bench.baselines import REGISTRY
 from oragraphrag.bench.metrics import citation_pr, judge_call
 from oragraphrag.config import Config
-from oragraphrag.llm import LLM
+from oragraphrag.llm import LLM, LLMError
 
 
 @dataclass(slots=True)
@@ -56,10 +56,13 @@ async def run_suite(
 
         async def ask(system: str, it: dict) -> dict:
             async with gate:
-                out = await _run_one(system, it["question"], cfg)
-                score = await judge_call(
-                    it["question"], it["gold_answer"], out["answer"], judge_llm
-                )
+                try:
+                    out = await _run_one(system, it["question"], cfg)
+                    score = await judge_call(
+                        it["question"], it["gold_answer"], out["answer"], judge_llm
+                    )
+                except LLMError as e:
+                    return {"id": it.get("id"), "hops": it.get("hops", 1), "error": str(e)}
             gold, cited = it.get("gold_doc_ids", []), out.get("citations", [])
             precision, recall = citation_pr(gold=gold, pred=cited)
             _, evidence_recall = citation_pr(gold=gold, pred=out.get("retrieved", []))
@@ -101,12 +104,16 @@ def _mean(values: Iterable[float | None]) -> float | None:
 
 
 def _aggregate(per_q: list[dict]) -> dict:
-    """Summarise a single system's per-question results."""
+    """Summarise a single system's per-question results. LLM failures are counted apart."""
+    records = per_q
+    per_q = [q for q in records if "error" not in q]
+    errors = len(records) - len(per_q)
     if not per_q:
-        return {"n": 0, "per_question": []}
+        return {"n": 0, "errors": errors, "per_question": records}
     answerable = [q for q in per_q if q["hops"] != 0]
     return {
         "n": len(per_q),
+        "errors": errors,
         "mean_correctness": _mean(q["correctness"] for q in per_q),
         "median_correctness": statistics.median(q["correctness"] for q in per_q),
         "correctness_by_hops": {
@@ -119,5 +126,5 @@ def _aggregate(per_q: list[dict]) -> dict:
         "mean_evidence_recall": _mean(q["evidence_recall"] for q in per_q),
         "median_latency_ms": statistics.median(q["latency_ms"] for q in per_q),
         "median_tokens": statistics.median(q["tokens"] for q in per_q),
-        "per_question": per_q,
+        "per_question": records,
     }

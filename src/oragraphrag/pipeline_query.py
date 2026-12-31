@@ -86,7 +86,7 @@ class QueryPipeline:
         self.graph = graph
         self.embedder = embedder
         self.llm = llm
-        self.axis_vectors = axis_vectors
+        self.axis_vectors = {k: np.asarray(v, dtype=np.float32) for k, v in axis_vectors.items()}
         self.source_filter = source_filter
         self._answerer = Answerer(llm=llm, token_budget=cfg.answer.token_budget)
 

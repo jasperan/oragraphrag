@@ -11,6 +11,7 @@ the output.
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import Any, Protocol
 
 import httpx
@@ -18,6 +19,11 @@ import numpy as np
 
 from oragraphrag.config import Config
 from oragraphrag.graph import sql_identifier
+
+
+# Every database session that embeds loads its own copy of the model (134 MB for MiniLM).
+# A few at once exceed the free container's memory limit (ORA-04036), so take turns.
+_ORACLE_EMBED_LOCK = threading.Lock()
 
 
 class _HttpClient(Protocol):
@@ -88,7 +94,7 @@ class OracleEmbedBackend:
         out = np.zeros((len(texts), self.dim), dtype=np.float32)
         model = sql_identifier(self.cfg.embeddings.oracle.model)
         sql = f"SELECT VECTOR_EMBEDDING({model} USING :t AS data) FROM dual"
-        with self._graph._conn() as c, c.cursor() as cur:
+        with _ORACLE_EMBED_LOCK, self._graph._conn() as c, c.cursor() as cur:
             for i, t in enumerate(texts):
                 cur.execute(sql, t=t)
                 row = cur.fetchone()

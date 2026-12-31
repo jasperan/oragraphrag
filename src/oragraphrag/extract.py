@@ -110,7 +110,7 @@ def validate_payload(payload: Any) -> dict[str, Any]:
     return payload
 
 
-def _strip_markdown_fence(s: str) -> str:
+def strip_markdown_fence(s: str) -> str:
     """Strip a single ```[lang]?\n ... ``` fence if present.
 
     Many LLMs wrap JSON responses in markdown fences even when told not to.
@@ -131,7 +131,7 @@ def _strip_markdown_fence(s: str) -> str:
 
 
 def _parse_json_string(s: str) -> Any:
-    cleaned = _strip_markdown_fence(s)
+    cleaned = strip_markdown_fence(s)
     try:
         return json.loads(cleaned)
     except json.JSONDecodeError as e:

@@ -11,7 +11,7 @@ from typing import Protocol
 
 import numpy as np
 
-from oragraphrag.axes import AXIS_DESCRIPTIONS, ONTOLOGY_AXIS_NAMES
+from oragraphrag.axes import AXIS_QUESTIONS, ONTOLOGY_AXIS_NAMES
 from oragraphrag.config import Config
 
 
@@ -74,23 +74,25 @@ class Embedder:
 
 
 async def build_axis_vectors(embedder: _EmbedBackend | Embedder) -> dict[str, np.ndarray]:
-    """Embed the canonical description of each ontology axis once.
+    """Build one vector per ontology axis from its example questions.
 
-    Returns a dict {axis_name: np.ndarray(dim,)} suitable for storage in the
-    Oracle `Ontology_Axis` table at `init-db` time. The reweighting kernel
-    renormalizes both the query vector and each axis vector when computing
-    the cosine projection,
-    so the storage form (raw vs L2-normalized) does not affect downstream math.
+    Each axis is the mean of its question embeddings, minus the mean over all axes. What the
+    axes share ("this is a question") says nothing about which one a query is on, so removing
+    it widens the gap between the matching axis and the rest.
 
-    Accepts either a raw backend or a full Embedder. Both must expose an
-    async `embed(texts: list[str]) -> np.ndarray` method.
+    Returns {axis_name: np.ndarray(dim,)} for the `Ontology_Axis` table at `init-db` time.
+    Accepts either a raw backend or a full Embedder.
     """
     names = list(ONTOLOGY_AXIS_NAMES)
-    descs = [AXIS_DESCRIPTIONS[n] for n in names]
-    mat = await embedder.embed(descs)
-    expected_shape = (len(names), embedder.dim)
+    questions = [q for n in names for q in AXIS_QUESTIONS[n]]
+    mat = await embedder.embed(questions)
+    expected_shape = (len(questions), embedder.dim)
     if mat.shape != expected_shape:
         raise ValueError(
             f"build_axis_vectors: backend returned shape {mat.shape}, expected {expected_shape}"
         )
-    return {name: mat[i] for i, name in enumerate(names)}
+    means = mat.reshape(len(names), -1, embedder.dim).mean(axis=1)
+    centred = means - means.mean(axis=0)
+    norms = np.linalg.norm(centred, axis=1, keepdims=True)
+    unit = centred / np.maximum(norms, 1e-12)
+    return {name: unit[i].astype(np.float32) for i, name in enumerate(names)}

@@ -3,7 +3,7 @@
 
 CREATE TABLE Entity (
   id         RAW(16) DEFAULT SYS_GUID() PRIMARY KEY,
-  name       VARCHAR2(512) NOT NULL,
+  name       VARCHAR2(512 CHAR) NOT NULL,
   kind       VARCHAR2(64),
   embedding  VECTOR(:dim, FLOAT32),
   mention_count NUMBER DEFAULT 0,
@@ -16,8 +16,8 @@ CREATE INDEX entity_source_ix ON Entity (source_id);
 CREATE TABLE Proposition (
   id           RAW(16) DEFAULT SYS_GUID() PRIMARY KEY,
   text         CLOB NOT NULL,
-  source_doc   VARCHAR2(512),
-  source_span  VARCHAR2(64),
+  source_doc   VARCHAR2(512 CHAR),
+  source_span  VARCHAR2(1024 CHAR),
   embedding    VECTOR(:dim, FLOAT32),
   source_id    VARCHAR2(64) DEFAULT 'default' NOT NULL,
   created_at   TIMESTAMP DEFAULT SYSTIMESTAMP
@@ -61,8 +61,8 @@ CREATE TABLE Ontology_Axis (
 CREATE TABLE Ingest_Ledger (
   source_id    VARCHAR2(64) DEFAULT 'default' NOT NULL,
   span_hash    VARCHAR2(64) NOT NULL,
-  doc_id       VARCHAR2(512),
-  section_path VARCHAR2(1024),
+  doc_id       VARCHAR2(512 CHAR),
+  section_path VARCHAR2(1024 CHAR),
   ingested_at  TIMESTAMP DEFAULT SYSTIMESTAMP,
   CONSTRAINT ingest_ledger_pk PRIMARY KEY (source_id, span_hash)
 );

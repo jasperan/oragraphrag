@@ -9,6 +9,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import live
 import pytest
 
 pytestmark = [pytest.mark.oracle, pytest.mark.llm]
@@ -18,33 +19,7 @@ pytestmark = [pytest.mark.oracle, pytest.mark.llm]
 def env(tmp_path_factory):
     work = tmp_path_factory.mktemp("cl")
     cfg_path = work / "config.yaml"
-    cfg_path.write_text(
-        """
-llm:
-  provider: oci_grok
-  oci_grok:
-    model: xai.grok-4.3
-    region: us-chicago-1
-  request_timeout_s: 60.0
-  max_retries: 2
-
-embeddings:
-  provider: ollama
-  ollama:
-    model: nomic-embed-text
-  dim: 768
-
-oracle:
-  username: ORAGRAPH
-  password: Welcome12345*
-  dsn: localhost:1521/FREEPDB1
-
-retrieval:
-  seed_k_entities: 16
-  seed_k_propositions: 32
-  max_subgraph_edges: 4096
-""".strip()
-    )
+    live.write_config(cfg_path)
     corpus_a = (Path(__file__).parent / "fixtures" / "mini_corpus").resolve()
     corpus_b_dir = work / "corpus_b"
     corpus_b_dir.mkdir()

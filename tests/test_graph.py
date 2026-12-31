@@ -1,15 +1,15 @@
+import live
 import pytest
 
-from oragraphrag.config import Config
-from oragraphrag.graph import GraphStore
+from oragraphrag.graph import GraphStore, GraphStoreError
+from oragraphrag.ingest_records import IngestEntity, IngestProposition, IngestTriple, IngestUnit
 
 pytestmark = pytest.mark.oracle
 
 
 @pytest.fixture
 def store():
-    cfg = Config()
-    s = GraphStore(cfg)
+    s = GraphStore(live.config())
     s.connect()
     yield s
     s.close()
@@ -218,3 +218,74 @@ def test_list_sources(store):
 
     sources = set(store.list_sources())
     assert {"src_one", "src_two", "default"} <= sources
+
+
+def _unit(source_id: str, text: str, subject: str, obj: str, section: str = "s") -> IngestUnit:
+    triple = IngestTriple(
+        subject=subject, predicate="uses", object=obj, ontology_axis="causal", confidence=0.8
+    )
+    return IngestUnit(
+        doc_id=f"{source_id}.md",
+        section_path=section,
+        span_hashes=(f"hash-{text}",),
+        source_id=source_id,
+        entities=tuple(
+            IngestEntity(name=n, kind="concept", embedding=[0.5] * 384) for n in (subject, obj)
+        ),
+        propositions=(IngestProposition(text=text, embedding=[0.5] * 384, triples=(triple,)),),
+    )
+
+
+def test_a_source_keeps_the_entities_and_edges_it_shares_with_a_later_one(store):
+    store.init_db(rebuild=True, axis_vectors=_zero_axis_vectors())
+    store.ingest_buffer(_unit("src_a", "from a", "oracle", "sql"))
+    store.ingest_buffer(_unit("src_b", "from b", "oracle", "sql"))
+
+    for sid in ("src_a", "src_b"):
+        found = store.vector_search_entities(query_vec=[0.5] * 384, k=10, source_filter=sid)
+        assert {e["name"] for e in found} == {"oracle", "sql"}
+        seeds = [e["id"] for e in found]
+        assert len(store.pgql_subgraph(seed_ids=seeds, max_edges=10, source_filter=sid)) == 1
+
+
+def test_clear_source_removes_only_what_that_source_contributed(store):
+    store.init_db(rebuild=True, axis_vectors=_zero_axis_vectors())
+    store.ingest_buffer(_unit("src_a", "from a", "oracle", "sql"))
+    store.ingest_buffer(_unit("src_a", "only a", "apple", "pie"))
+    store.ingest_buffer(_unit("src_b", "from b", "oracle", "sql"))
+
+    assert store.clear_source("src_a") == 2
+
+    names = {e["name"] for e in store.vector_search_entities(query_vec=[0.5] * 384, k=10)}
+    assert names == {"oracle", "sql"}
+    (kept,) = store.propositions_in_source("src_b")
+    seeds = [e["id"] for e in store.vector_search_entities(query_vec=[0.5] * 384, k=10)]
+    (edge,) = store.pgql_subgraph(seed_ids=seeds, max_edges=10)
+    assert edge["support_propositions"] == [kept.hex()]
+    assert not store.ledger_has("hash-from a", source_id="src_a")
+    assert store.ledger_has("hash-from b", source_id="src_b")
+
+
+def test_propositions_come_back_in_the_order_asked_for(store):
+    store.init_db(rebuild=True, axis_vectors=_zero_axis_vectors())
+    ids = [
+        store.upsert_proposition(
+            text=str(i), source_doc="d", source_span="s", embedding=[0.5] * 384
+        )
+        for i in range(6)
+    ]
+    wanted = [ids[i] for i in (4, 0, 5, 2)]
+    assert [p["id"] for p in store.fetch_propositions(wanted)] == wanted
+
+
+def test_a_long_section_path_is_stored(store):
+    store.init_db(rebuild=True, axis_vectors=_zero_axis_vectors())
+    section = "Guía de administración / " * 40
+    store.ingest_buffer(_unit("src_a", "deep", "a", "b", section=section[:1024]))
+    assert len(store.propositions_in_source("src_a")) == 1
+
+
+def test_init_db_on_an_existing_schema_says_how_to_rebuild(store):
+    store.init_db(rebuild=True, axis_vectors=_zero_axis_vectors())
+    with pytest.raises(GraphStoreError, match="--rebuild"):
+        store.init_db(rebuild=False, axis_vectors=_zero_axis_vectors())

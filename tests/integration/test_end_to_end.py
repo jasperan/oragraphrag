@@ -1,14 +1,8 @@
-"""End-to-end integration test against live Oracle 23ai Free + Ollama.
+"""init-db, graphify and query through the CLI, against a live database and LLM.
 
-Marked oracle+llm so it's skipped under the default test run. To execute:
+Skipped by default. See tests/live.py for the connection settings, then:
 
-    pytest tests/integration -v -m "oracle and llm"
-
-Prerequisites:
-- Oracle 23ai Free container running (docker compose up -d oracle-free).
-- Ollama container running with gemma3:270m and nomic-embed-text pulled.
-- The ORAGRAPH user created in the DB with the right grants.
-- vector_memory_size set and a USERS tablespace with AUTO segment management.
+    uv run pytest -m "oracle and llm"
 """
 
 from __future__ import annotations
@@ -18,6 +12,7 @@ import re
 import subprocess
 from pathlib import Path
 
+import live
 import pytest
 
 pytestmark = [pytest.mark.oracle, pytest.mark.llm]
@@ -25,56 +20,10 @@ pytestmark = [pytest.mark.oracle, pytest.mark.llm]
 
 @pytest.fixture(scope="module")
 def env(tmp_path_factory):
-    """Build the env: working dir + config + corpus path.
-
-    A per-module conda env override sets the Ollama base_url to the
-    docker-mapped port, the chat model to gemma3:270m, the embedding
-    model to nomic-embed-text, and the embeddings dim to 768 (nomic
-    output dim).
-    """
+    """A working directory, a config and the corpus path."""
     work = tmp_path_factory.mktemp("e2e")
     cfg_path = work / "config.yaml"
-    cfg_path.write_text(
-        """
-llm:
-  provider: ollama
-  ollama:
-    base_url: http://localhost:11434
-    model: gemma3:270m
-  request_timeout_s: 30.0
-  max_retries: 2
-
-embeddings:
-  provider: ollama
-  ollama:
-    model: nomic-embed-text
-  dim: 768
-
-oracle:
-  username: ORAGRAPH
-  password: Welcome12345*
-  dsn: localhost:1521/FREEPDB1
-
-retrieval:
-  seed_k_entities: 4
-  seed_k_propositions: 8
-  max_subgraph_edges: 256
-  amplitude:
-    alpha: 8.0
-    beta: 0.0
-  pagerank:
-    damping: 0.85
-    top_m_entities: 10
-
-answer:
-  token_budget: 2000
-
-ingest:
-  span_max_tokens: 1200
-  section_overlap_tokens: 100
-  extract_concurrency: 2
-""".strip()
-    )
+    live.write_config(cfg_path)
     corpus = Path(__file__).parent / "fixtures" / "mini_corpus"
     return {"work": work, "config": cfg_path, "corpus": corpus}
 

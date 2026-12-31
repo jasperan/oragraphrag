@@ -2,13 +2,13 @@ llm:
   provider: oci_grok
   oci_grok:
     compartment_ocid: ""        # or export OCI_COMPARTMENT_ID
-    model: xai.grok-4.7
+    model: xai.grok-4.3        # xai.grok-4.7 extracts more facts, several times slower
     region: us-chicago-1
   ollama:
     base_url: http://localhost:11434
     model: qwen3.5:35b-a3b
   fallback_on_outage: false
-  request_timeout_s: 60.0
+  request_timeout_s: 180.0
   max_retries: 5
 
 embeddings:

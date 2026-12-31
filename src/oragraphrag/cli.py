@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import importlib.util
 import json
 import os
 from collections.abc import Callable
@@ -151,9 +152,6 @@ def init_db_cmd(
         store = GraphStore(cfg)
         store.connect()
         try:
-            # Use the real configured embedder so axis vectors are meaningful.
-            # The reweighting kernel depends on these being real embeddings of
-            # the canonical axis descriptions, not zero vectors.
             emb = Embedder(cfg, backend=build_embed_backend(cfg, store))
             axes = await build_axis_vectors(emb)
             store.init_db(
@@ -205,16 +203,14 @@ def graphify_cmd(
             )
         )
 
-        # Best-effort: register a thread in the oracleagentmemory metadata
-        # index. A failure here (e.g. schema collision, optional dep
-        # mismatch) must not block the ingest itself.
-        try:
-            MemoryLayer(cfg, store).register_source(source_id, str(folder))
-        except Exception as mem_err:
-            console.print(
-                f"[yellow]MemoryLayer.register_source failed; continuing without "
-                f"metadata index: {mem_err}[/yellow]"
-            )
+        if importlib.util.find_spec("oracleagentmemory") is not None:
+            # An extra index for other agents. It must never block the ingest itself.
+            try:
+                MemoryLayer(cfg, store).register_source(source_id, str(folder))
+            except Exception as mem_err:
+                err_console.print(
+                    f"[yellow]oracleagentmemory: source not registered: {mem_err}[/yellow]"
+                )
 
         async def _run_ingest() -> dict:
             async with LLM(cfg) as llm:
@@ -269,7 +265,7 @@ def query_cmd(
             console.print(f"source_filter: {source_filter}")
         raise typer.Exit(0)
 
-    from oragraphrag.embed import Embedder, build_axis_vectors
+    from oragraphrag.embed import Embedder
     from oragraphrag.embed_backends import build_embed_backend
     from oragraphrag.graph import GraphStore
     from oragraphrag.llm import LLM
@@ -281,7 +277,7 @@ def query_cmd(
         emb = Embedder(cfg, backend=build_embed_backend(cfg, store))
 
         async def _run_query() -> None:
-            axes = await build_axis_vectors(emb)
+            axes = store.axis_vectors()
             async with LLM(cfg) as llm:
                 pipeline = QueryPipeline(
                     cfg=cfg,
