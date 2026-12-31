@@ -71,7 +71,9 @@ class IngestPipeline:
             # Skip if EVERY span hash in the buffer is already ledgered.
             # A partially-ledgered buffer (overlap carry-forward + new content)
             # still needs extraction.
-            if buf.span_hashes and all(self.graph.ledger_has(h) for h in buf.span_hashes):
+            if buf.span_hashes and all(
+                self.graph.ledger_has(h, source_id=self.source_id) for h in buf.span_hashes
+            ):
                 stats["skipped"] += 1
                 return
             async with sem:

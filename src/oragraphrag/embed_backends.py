@@ -17,6 +17,7 @@ import httpx
 import numpy as np
 
 from oragraphrag.config import Config
+from oragraphrag.graph import sql_identifier
 
 
 class _HttpClient(Protocol):
@@ -64,7 +65,9 @@ class OllamaEmbedBackend:
 
 
 class OracleEmbedBackend:
-    """Uses Oracle 23ai's VECTOR_EMBEDDING(:m USING :t AS data) FROM dual.
+    """Runs the ONNX model inside the database with VECTOR_EMBEDDING.
+
+    The model name is part of the SQL text: Oracle rejects a bind there (ORA-40281).
 
     Synchronous Oracle calls wrapped via asyncio.to_thread so the async
     surface is uniform with the other backends. The connection pool on
@@ -83,13 +86,11 @@ class OracleEmbedBackend:
 
     def _embed_sync(self, texts: list[str]) -> np.ndarray:
         out = np.zeros((len(texts), self.dim), dtype=np.float32)
+        model = sql_identifier(self.cfg.embeddings.oracle.model)
+        sql = f"SELECT VECTOR_EMBEDDING({model} USING :t AS data) FROM dual"
         with self._graph._conn() as c, c.cursor() as cur:
             for i, t in enumerate(texts):
-                cur.execute(
-                    "SELECT VECTOR_EMBEDDING(:m USING :t AS data) FROM dual",
-                    m=self.cfg.embeddings.oracle.model,
-                    t=t,
-                )
+                cur.execute(sql, t=t)
                 row = cur.fetchone()
                 out[i] = np.array(row[0], dtype=np.float32)
         return out

@@ -1,4 +1,4 @@
-"""Configuration loading: defaults < config.yaml < env vars."""
+"""Configuration loading: defaults < config.yaml < .env < env vars."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, Settings
 
 class OciGrokConfig(BaseModel):
     compartment_ocid: str = ""
-    model: str = "grok-4-3"
+    model: str = "xai.grok-4.7"
     region: str = "us-chicago-1"
 
 
@@ -49,8 +49,8 @@ class EmbeddingsConfig(BaseModel):
 
 class OracleConfig(BaseModel):
     username: str = "ORAGRAPH"
-    password: str = "Welcome12345*"
-    dsn: str = "localhost:1521/FREEPDB1"
+    password: str = ""
+    dsn: str = "localhost:1521/myatp"
     pool_min: int = 1
     pool_max: int = 8
 
@@ -88,6 +88,8 @@ class Config(BaseSettings):
         env_prefix="OGR__",
         env_nested_delimiter="__",
         case_sensitive=False,
+        env_file=".env",
+        extra="ignore",
     )
 
     llm: LlmConfig = Field(default_factory=LlmConfig)
@@ -108,7 +110,7 @@ class Config(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         # Environment outranks init kwargs (which carry config.yaml), so a config file
         # found in the working directory can never override what the operator exported.
-        return (env_settings, init_settings, dotenv_settings, file_secret_settings)
+        return (env_settings, dotenv_settings, init_settings, file_secret_settings)
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> Config:

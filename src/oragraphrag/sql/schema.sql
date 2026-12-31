@@ -50,6 +50,8 @@ CREATE TABLE Mentions (
   PRIMARY KEY (proposition_id, entity_id, role)
 );
 
+CREATE INDEX mentions_entity_ix ON Mentions (entity_id);
+
 CREATE TABLE Ontology_Axis (
   name           VARCHAR2(32) PRIMARY KEY,
   description    VARCHAR2(2048),
@@ -57,10 +59,12 @@ CREATE TABLE Ontology_Axis (
 );
 
 CREATE TABLE Ingest_Ledger (
-  span_hash    VARCHAR2(64) PRIMARY KEY,
+  source_id    VARCHAR2(64) DEFAULT 'default' NOT NULL,
+  span_hash    VARCHAR2(64) NOT NULL,
   doc_id       VARCHAR2(512),
   section_path VARCHAR2(1024),
-  ingested_at  TIMESTAMP DEFAULT SYSTIMESTAMP
+  ingested_at  TIMESTAMP DEFAULT SYSTIMESTAMP,
+  CONSTRAINT ingest_ledger_pk PRIMARY KEY (source_id, span_hash)
 );
 
 CREATE VECTOR INDEX entity_emb_hnsw_ix ON Entity (embedding)

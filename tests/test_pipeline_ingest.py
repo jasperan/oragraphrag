@@ -77,7 +77,7 @@ class _SpyGraph:
             (src, dst, predicate, ontology_axis, base_weight, support_prop_id, source_id)
         )
 
-    def ledger_has(self, h):
+    def ledger_has(self, h, *, source_id="default"):
         return h in self.ledger
 
     def ledger_add(self, h, *, doc_id, section_path):

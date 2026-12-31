@@ -165,12 +165,20 @@ async def test_oracle_embed_uses_configured_model():
     g = _StubGraph(dim=384)
     backend = OracleEmbedBackend(cfg, graph=g)
     await backend.embed(["x"])
-    # The model name should appear in the bind for each call.
-    assert any(
-        v == "ALL_MPNET_BASE_V2"
-        for call in g.execute_calls
-        for v in call.values()
-    )
+    # Oracle takes the model name as an identifier in the SQL, never as a bind (ORA-40281).
+    (call,) = g.execute_calls
+    assert "VECTOR_EMBEDDING(ALL_MPNET_BASE_V2 USING :t" in call["sql"]
+    assert "ALL_MPNET_BASE_V2" not in [v for k, v in call.items() if k != "sql"]
+
+
+@pytest.mark.asyncio
+async def test_oracle_embed_rejects_a_model_name_that_is_not_an_identifier():
+    cfg = Config()
+    cfg.embeddings.oracle.model = "M USING 'x' AS data) FROM dual --"
+    g = _StubGraph(dim=384)
+    with pytest.raises(ValueError, match="identifier"):
+        await OracleEmbedBackend(cfg, graph=g).embed(["x"])
+    assert g.execute_calls == []
 
 
 # --- build_embed_backend factory ---

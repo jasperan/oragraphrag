@@ -1,8 +1,8 @@
 llm:
   provider: oci_grok
   oci_grok:
-    compartment_ocid: ocid1.compartment.oc1..example
-    model: grok-4-3
+    compartment_ocid: ""        # or export OCI_COMPARTMENT_ID
+    model: xai.grok-4.7
     region: us-chicago-1
   ollama:
     base_url: http://localhost:11434
@@ -21,8 +21,7 @@ embeddings:
 
 oracle:
   username: ORAGRAPH
-  password: Welcome12345*
-  dsn: localhost:1521/FREEPDB1
+  # password and dsn: see .env (OGR__ORACLE__PASSWORD, OGR__ORACLE__DSN)
   pool_min: 1
   pool_max: 8
 

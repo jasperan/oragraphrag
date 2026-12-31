@@ -1,16 +1,9 @@
 FROM python:3.12-slim
-
-ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 WORKDIR /app
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential libaio1 curl ca-certificates && rm -rf /var/lib/apt/lists/*
-
-COPY requirements.txt .
-RUN pip install -r requirements.txt
-
-COPY pyproject.toml ./
+ENV UV_COMPILE_BYTECODE=1 PATH="/app/.venv/bin:$PATH"
+COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
-RUN pip install -e .
-
-CMD ["sleep", "infinity"]
+RUN uv sync --frozen --no-dev
+ENTRYPOINT ["oragraphrag"]
+CMD ["--help"]

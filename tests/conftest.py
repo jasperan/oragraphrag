@@ -13,10 +13,13 @@ import socket
 
 import pytest
 
+from oragraphrag.config import Config
+
 
 @pytest.fixture(autouse=True)
 def env_no_oracle(monkeypatch):
-    """Strip OGR__ and ORACLE_ env vars so config defaults are tested."""
+    """Strip OGR__ and ORACLE_ env vars, and ignore ./.env, so config defaults are tested."""
+    monkeypatch.setitem(Config.model_config, "env_file", None)
     for k in list(os.environ):
         if k.startswith("OGR__") or k.startswith("ORACLE_"):
             monkeypatch.delenv(k, raising=False)

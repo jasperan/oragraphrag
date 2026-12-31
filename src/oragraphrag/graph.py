@@ -1,9 +1,10 @@
-"""Oracle 23ai property-graph + vector store. The only module that talks to the DB."""
+"""Oracle AI Database property-graph + vector store. The only module that talks to the DB."""
 
 from __future__ import annotations
 
 import array
 import json
+import re
 from collections.abc import Iterable, Iterator
 from importlib.resources import files
 
@@ -32,6 +33,24 @@ _DROP_OK_ERROR_CODES = {942, 1418, 4043, 42421, 65042}
 # ORA-65042: graph does not exist (alt code seen in some 23ai releases)
 
 
+_IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_$#]{0,127}")
+
+_APP_USER_GRANTS = (
+    "CONNECT",
+    "RESOURCE",
+    "CREATE VIEW",
+    "CREATE PROPERTY GRAPH",
+    "CREATE MINING MODEL",
+)
+
+
+def sql_identifier(name: str) -> str:
+    """Return `name` if it is a plain Oracle identifier, for the places SQL takes no bind."""
+    if not _IDENTIFIER.fullmatch(name):
+        raise ValueError(f"not a valid Oracle identifier: {name!r}")
+    return name
+
+
 class GraphStoreError(RuntimeError):
     """Store-level error raised when a graph write unit cannot be completed."""
 
@@ -55,15 +74,67 @@ class GraphStore:
         self._pool: oracledb.ConnectionPool | None = None
 
     def connect(self) -> None:
-        if self._pool is None:
-            self._pool = oracledb.create_pool(
-                user=self.cfg.oracle.username,
-                password=self.cfg.oracle.password,
-                dsn=self.cfg.oracle.dsn,
-                min=self.cfg.oracle.pool_min,
-                max=self.cfg.oracle.pool_max,
+        if self._pool is not None:
+            return
+        ora = self.cfg.oracle
+        if not ora.password:
+            raise GraphStoreError(
+                "no Oracle password configured: run ./install.sh, or set OGR__ORACLE__PASSWORD"
+            )
+        pool = None
+        try:
+            pool = oracledb.create_pool(
+                user=ora.username,
+                password=ora.password,
+                dsn=ora.dsn,
+                min=ora.pool_min,
+                max=ora.pool_max,
                 increment=1,
             )
+            with pool.acquire():
+                pass
+        except oracledb.Error as e:
+            if pool is not None:
+                pool.close(force=True)
+            raise GraphStoreError(f"cannot connect to {ora.username}@{ora.dsn}: {e}") from e
+        self._pool = pool
+
+    def provision_user(self, admin_password: str, *, admin_user: str = "ADMIN") -> bool:
+        """Create the application user, or reset its password. Returns True if created."""
+        user = sql_identifier(self.cfg.oracle.username).upper()
+        password = self.cfg.oracle.password
+        if not password or '"' in password:
+            raise GraphStoreError("the application password is empty or contains a double quote")
+        try:
+            with (
+                oracledb.connect(
+                    user=admin_user, password=admin_password, dsn=self.cfg.oracle.dsn
+                ) as c,
+                c.cursor() as cur,
+            ):
+                cur.execute("SELECT 1 FROM all_users WHERE username = :u", u=user)
+                created = cur.fetchone() is None
+                verb = "CREATE" if created else "ALTER"
+                cur.execute(f'{verb} USER {user} IDENTIFIED BY "{password}"')
+                cur.execute(f"GRANT {', '.join(_APP_USER_GRANTS)} TO {user}")
+                cur.execute(
+                    "SELECT property_value FROM database_properties "
+                    "WHERE property_name = 'DEFAULT_PERMANENT_TABLESPACE'"
+                )
+                tablespace = sql_identifier(cur.fetchone()[0])
+                cur.execute(f"ALTER USER {user} QUOTA UNLIMITED ON {tablespace}")
+                return created
+        except oracledb.Error as e:
+            raise GraphStoreError(f"could not provision {user}: {e}") from e
+
+    def embedding_models(self) -> list[str]:
+        """Names of the ONNX embedding models this user can call."""
+        with self._conn() as c, c.cursor() as cur:
+            cur.execute(
+                "SELECT model_name FROM all_mining_models "
+                "WHERE mining_function = 'EMBEDDING' ORDER BY model_name"
+            )
+            return [r[0] for r in cur.fetchall()]
 
     def close(self) -> None:
         if self._pool is not None:
@@ -463,6 +534,28 @@ class GraphStore:
                         embedding=prop.embedding,
                         source_id=unit.source_id,
                     )
+                    mentions = {
+                        (name, role): float(triple.confidence)
+                        for triple in prop.triples
+                        for name, role in (
+                            (triple.subject, "subject"),
+                            (triple.object, "object"),
+                        )
+                    }
+                    # Two surface forms can resolve to one entity (names are unique
+                    # case-insensitively), so key the rows on the entity id.
+                    rows = {
+                        (entity_ids[name], role): conf for (name, role), conf in mentions.items()
+                    }
+                    for (eid, role), conf in rows.items():
+                        cur.execute(
+                            "INSERT INTO Mentions (proposition_id, entity_id, role, confidence) "
+                            "VALUES (:p, :e, :r, :c)",
+                            p=pid,
+                            e=eid,
+                            r=role,
+                            c=conf,
+                        )
                     for triple in prop.triples:
                         base = min(1.0, 0.5 + 0.5 * float(triple.confidence))
                         self._upsert_rel(
@@ -483,6 +576,7 @@ class GraphStore:
                         span_hash,
                         doc_id=unit.doc_id,
                         section_path=unit.section_path,
+                        source_id=unit.source_id,
                     )
 
                 c.commit()
@@ -523,16 +617,25 @@ class GraphStore:
         k: int,
         source_filter: str | None = None,
     ) -> list[dict]:
-        where = "" if source_filter is None else "WHERE source_id = :sid"
+        # An entity is shared by every source that mentions it; its own source_id only
+        # records the latest one. A scoped search is exact: a post-filtered HNSW scan can
+        # return fewer than k rows.
+        where, approx = "", "APPROX "
         binds: dict = {"q": _vec(query_vec), "k": k}
         if source_filter is not None:
+            where, approx = (
+                "WHERE e.source_id = :sid OR EXISTS ("
+                "SELECT 1 FROM Mentions m JOIN Proposition p ON p.id = m.proposition_id "
+                "WHERE m.entity_id = e.id AND p.source_id = :sid)",
+                "",
+            )
             binds["sid"] = source_filter
         with self._conn() as c, c.cursor() as cur:
             cur.execute(
                 f"""
-                SELECT id, name, VECTOR_DISTANCE(embedding, :q, COSINE) AS d
-                FROM Entity {where}
-                ORDER BY d FETCH APPROX FIRST :k ROWS ONLY
+                SELECT e.id, e.name, VECTOR_DISTANCE(e.embedding, :q, COSINE) AS d
+                FROM Entity e {where}
+                ORDER BY d FETCH {approx}FIRST :k ROWS ONLY
                 """,
                 **binds,
             )
@@ -548,6 +651,7 @@ class GraphStore:
         source_filter: str | None = None,
     ) -> list[dict]:
         where = "" if source_filter is None else "WHERE source_id = :sid"
+        approx = "APPROX " if source_filter is None else ""
         binds: dict = {"q": _vec(query_vec), "k": k}
         if source_filter is not None:
             binds["sid"] = source_filter
@@ -557,7 +661,7 @@ class GraphStore:
                 SELECT id, source_doc, source_span,
                        VECTOR_DISTANCE(embedding, :q, COSINE) AS d
                 FROM Proposition {where}
-                ORDER BY d FETCH APPROX FIRST :k ROWS ONLY
+                ORDER BY d FETCH {approx}FIRST :k ROWS ONLY
                 """,
                 **binds,
             )
@@ -572,9 +676,11 @@ class GraphStore:
             ]
 
     def list_sources(self) -> list[str]:
-        """Return the distinct list of source_ids currently in Entity."""
+        """Return the distinct source_ids that have at least one proposition or entity."""
         with self._conn() as c, c.cursor() as cur:
-            cur.execute("SELECT DISTINCT source_id FROM Entity ORDER BY source_id")
+            cur.execute(
+                "SELECT source_id FROM Entity UNION SELECT source_id FROM Proposition ORDER BY 1"
+            )
             return [r[0] for r in cur.fetchall() if r[0] is not None]
 
     def pgql_subgraph(
@@ -593,9 +699,9 @@ class GraphStore:
           plain bytes.
         - The :max_edges placeholder must be padded out as :m and bound separately
           because of the bind-parameter ordering rules around `FETCH FIRST`.
-        - `source_filter`, when provided, is applied inside the MATCH WHERE on
-          the edge's `source_id` property — GRAPH_TABLE doesn't allow a
-          trailing WHERE on table columns, so the filter has to live inline.
+        - An edge is in scope for `source_filter` when that source last asserted it or
+          any proposition supporting it belongs to that source.
+        - Strongest edges first, so the `max_edges` cap drops the weakest ones.
         """
         if not seed_ids:
             return []
@@ -606,21 +712,29 @@ class GraphStore:
         bind["m"] = max_edges
         source_clause = ""
         if source_filter is not None:
-            source_clause = " AND r.source_id = :sid"
+            source_clause = """
+            WHERE edge_source = :sid OR EXISTS (
+              SELECT 1
+              FROM JSON_TABLE(support_propositions, '$[*]' COLUMNS (pid VARCHAR2(32) PATH '$')) j
+              JOIN Proposition p ON p.id = HEXTORAW(j.pid)
+              WHERE p.source_id = :sid)"""
             bind["sid"] = source_filter
         sql = f"""
             SELECT e1_id, e2_id, predicate, ontology_axis, base_weight,
-                   support_propositions
+                   support_propositions, e1_name, e2_name
             FROM GRAPH_TABLE (oragraph
               MATCH (e1) -[r IS REL]-> (e2)
               WHERE (e1.id IN ({placeholders})
-                 OR e2.id IN ({placeholders})){source_clause}
+                 OR e2.id IN ({placeholders}))
               COLUMNS (e1.id AS e1_id, e2.id AS e2_id,
+                       e1.name AS e1_name, e2.name AS e2_name,
                        r.predicate AS predicate,
                        r.ontology_axis AS ontology_axis,
                        r.base_weight AS base_weight,
-                       r.support_propositions AS support_propositions)
-            )
+                       r.support_propositions AS support_propositions,
+                       r.source_id AS edge_source)
+            ){source_clause}
+            ORDER BY base_weight DESC, e1_id, e2_id, predicate
             FETCH FIRST :m ROWS ONLY
         """
         with self._conn() as c, c.cursor() as cur:
@@ -634,54 +748,95 @@ class GraphStore:
                 "ontology_axis": r[3],
                 "base_weight": float(r[4]),
                 "support_propositions": self._read_json(r[5]) or [],
+                "src_name": r[6],
+                "dst_name": r[7],
             }
             for r in rows
         ]
 
     # ---------- IngestLedger ops ----------
 
-    def ledger_has(self, span_hash: str) -> bool:
-        """Returns True if the span hash is already in the IngestLedger."""
+    def ledger_has(self, span_hash: str, *, source_id: str = "default") -> bool:
+        """Returns True if this source already ingested the span."""
         with self._conn() as c, c.cursor() as cur:
             cur.execute(
-                "SELECT 1 FROM Ingest_Ledger WHERE span_hash = :h",
+                "SELECT 1 FROM Ingest_Ledger WHERE source_id = :sid AND span_hash = :h",
+                sid=source_id,
                 h=span_hash,
             )
             return cur.fetchone() is not None
 
-    def ledger_add(self, span_hash: str, *, doc_id: str, section_path: str) -> None:
+    def ledger_add(
+        self, span_hash: str, *, doc_id: str, section_path: str, source_id: str = "default"
+    ) -> None:
         """Record a span hash as ingested. Idempotent on conflict."""
         with self._conn() as c, c.cursor() as cur:
             try:
-                self._ledger_add(cur, span_hash, doc_id=doc_id, section_path=section_path)
+                self._ledger_add(
+                    cur, span_hash, doc_id=doc_id, section_path=section_path, source_id=source_id
+                )
                 c.commit()
             except Exception:
                 c.rollback()
                 raise
 
-    def clear_ingest_ledger(self) -> None:
-        """Delete all ingest ledger rows through the graph-store boundary."""
+    def clear_source(self, source_id: str) -> int:
+        """Remove everything one source contributed. Returns the propositions deleted.
+
+        Edges and entities other sources still support are kept; an edge loses only the
+        support ids that belonged to this source.
+        """
         with self._conn() as c, c.cursor() as cur:
             try:
-                cur.execute("DELETE FROM Ingest_Ledger")
+                cur.execute("SELECT id FROM Proposition WHERE source_id = :sid", sid=source_id)
+                gone = {bytes(r[0]).hex() for r in cur.fetchall()}
+                cur.execute("SELECT id, support_propositions FROM Rel")
+                for rel_id, raw in cur.fetchall():
+                    support = [str(p) for p in (self._read_json(raw) or [])]
+                    left = [p for p in support if p not in gone]
+                    if not left:
+                        cur.execute("DELETE FROM Rel WHERE id = :id", id=rel_id)
+                    elif len(left) != len(support):
+                        cur.execute(
+                            "UPDATE Rel SET support_propositions = :p WHERE id = :id",
+                            p=json.dumps(left),
+                            id=rel_id,
+                        )
+                cur.execute(
+                    "DELETE FROM Mentions WHERE proposition_id IN "
+                    "(SELECT id FROM Proposition WHERE source_id = :sid)",
+                    sid=source_id,
+                )
+                cur.execute("DELETE FROM Proposition WHERE source_id = :sid", sid=source_id)
+                cur.execute(
+                    "DELETE FROM Entity e WHERE "
+                    "NOT EXISTS (SELECT 1 FROM Mentions m WHERE m.entity_id = e.id) AND "
+                    "NOT EXISTS (SELECT 1 FROM Rel r WHERE r.src_id = e.id OR r.dst_id = e.id)"
+                )
+                cur.execute("DELETE FROM Ingest_Ledger WHERE source_id = :sid", sid=source_id)
                 c.commit()
+                return len(gone)
             except oracledb.DatabaseError as e:
                 c.rollback()
-                raise GraphStoreError("failed to clear ingest ledger") from e
+                raise GraphStoreError(f"failed to clear source {source_id}") from e
 
     @staticmethod
-    def _ledger_add(cur, span_hash: str, *, doc_id: str, section_path: str) -> None:
+    def _ledger_add(
+        cur, span_hash: str, *, doc_id: str, section_path: str, source_id: str
+    ) -> None:
         cur.execute(
             """
             MERGE INTO Ingest_Ledger dst
             USING (
-                SELECT :h AS span_hash, :d AS doc_id, :s AS section_path FROM dual
+                SELECT :sid AS source_id, :h AS span_hash, :d AS doc_id,
+                       :s AS section_path FROM dual
             ) src
-            ON (dst.span_hash = src.span_hash)
+            ON (dst.source_id = src.source_id AND dst.span_hash = src.span_hash)
             WHEN NOT MATCHED THEN
-                INSERT (span_hash, doc_id, section_path)
-                VALUES (src.span_hash, src.doc_id, src.section_path)
+                INSERT (source_id, span_hash, doc_id, section_path)
+                VALUES (src.source_id, src.span_hash, src.doc_id, src.section_path)
             """,
+            sid=source_id,
             h=span_hash,
             d=doc_id,
             s=section_path,
@@ -760,6 +915,7 @@ class GraphStore:
         *,
         source_filter: str | None = None,
     ) -> list[dict]:
+        """Fetch propositions in the order of `ids`: rank order is what the prompt relies on."""
         ids = list(ids)
         if not ids:
             return []
@@ -775,12 +931,19 @@ class GraphStore:
         )
         with self._conn() as c, c.cursor() as cur:
             cur.execute(sql, **bind)
-            return [
-                {
+            found = {
+                bytes(r[0]): {
                     "id": r[0],
                     "text": r[1].read() if hasattr(r[1], "read") else (r[1] or ""),
                     "source_doc": r[2],
                     "source_span": r[3],
                 }
                 for r in cur.fetchall()
-            ]
+            }
+        return [found[bytes(i)] for i in ids if bytes(i) in found]
+
+    def propositions_in_source(self, source_id: str) -> set[bytes]:
+        """Ids of every proposition a source contributed."""
+        with self._conn() as c, c.cursor() as cur:
+            cur.execute("SELECT id FROM Proposition WHERE source_id = :sid", sid=source_id)
+            return {bytes(r[0]) for r in cur.fetchall()}

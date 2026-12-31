@@ -16,7 +16,7 @@ from typing import Any, Protocol
 import httpx
 from tenacity import (
     AsyncRetrying,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
@@ -26,6 +26,10 @@ from oragraphrag.config import Config, OciGrokConfig, OllamaConfig
 
 class LLMError(RuntimeError):
     """Raised when a backend cannot satisfy the request after retries."""
+
+
+class LLMConfigError(LLMError):
+    """The request can never succeed as configured (bad model id, credentials): not retried."""
 
 
 class _HttpClient(Protocol):
@@ -82,7 +86,7 @@ class OllamaBackend:
 
 
 class OciGrokBackend:
-    """OCI Generative AI Grok 4.3 backend.
+    """OCI Generative AI backend for xAI Grok.
 
     Patterned after agent-harness's OCIGenAIProvider. Auth resolves in this
     order:
@@ -165,6 +169,7 @@ class OciGrokBackend:
     ) -> str | dict:
         # OCI SDK imports are kept inline so non-OCI users can import
         # OllamaBackend without paying the SDK import cost.
+        import oci
         from oci.generative_ai_inference.models import (
             ChatDetails,
             GenericChatRequest,
@@ -188,7 +193,11 @@ class OciGrokBackend:
             serving_mode=OnDemandServingMode(model_id=self.cfg.model),
             chat_request=chat_request,
         )
-        resp = await asyncio.to_thread(client.chat, details)
+        try:
+            resp = await asyncio.to_thread(client.chat, details)
+        except oci.exceptions.ServiceError as e:
+            kind = LLMConfigError if e.status in (400, 401, 403, 404) else LLMError
+            raise kind(f"OCI {e.status} for model {self.cfg.model!r}: {e.message}") from e
         # Response shape: resp.data.chat_response.choices[0].message.content[0].text
         text = resp.data.chat_response.choices[0].message.content[0].text
         if schema is not None:
@@ -250,7 +259,10 @@ class LLM:
             async for attempt in AsyncRetrying(
                 stop=stop_after_attempt(self.cfg.llm.max_retries),
                 wait=wait_exponential(multiplier=0.5, min=0.5, max=10.0),
-                retry=retry_if_exception_type((httpx.HTTPError, LLMError)),
+                retry=retry_if_exception(
+                    lambda e: isinstance(e, (httpx.HTTPError, LLMError))
+                    and not isinstance(e, LLMConfigError)
+                ),
                 reraise=True,
             ):
                 with attempt:
@@ -262,8 +274,10 @@ class LLM:
                 return await self._fallback.complete(
                     prompt, schema=schema, temperature=temperature
                 )
+            if isinstance(e, LLMConfigError):
+                raise
             raise LLMError(
-                f"primary backend failed after {self.cfg.llm.max_retries} retries"
+                f"primary backend failed after {self.cfg.llm.max_retries} retries: {e}"
             ) from e
         raise LLMError("unreachable")
 

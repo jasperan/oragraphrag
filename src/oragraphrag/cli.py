@@ -1,4 +1,4 @@
-"""Typer CLI: init-db | graphify | query | bench.
+"""Typer CLI: setup-db | init-db | graphify | query | sources | export | bench.
 
 The CLI is intentionally thin: it parses args, loads config, and delegates
 to the pipeline modules. Heavy lifting lives in pipeline_ingest.py and
@@ -8,19 +8,60 @@ pipeline_query.py.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
+import os
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import typer
 from rich.console import Console
+from rich.markup import escape
+from rich.table import Table
 
 from oragraphrag.config import Config
 
 app = typer.Typer(
-    help="OraGraphRAG — Oracle-backed graph-augmented RAG.",
+    help="Graph RAG inside one Oracle AI Database: vectors, graph and embeddings.",
     no_args_is_help=True,
 )
 console = Console()
+err_console = Console(stderr=True)
+
+
+def _show_version(value: bool) -> None:
+    if value:
+        from oragraphrag import __version__
+
+        console.print(f"oragraphrag {__version__}", highlight=False)
+        raise typer.Exit()
+
+
+@app.callback()
+def _root(
+    version: bool = typer.Option(
+        False, "--version", callback=_show_version, is_eager=True, help="Print the version."
+    ),
+) -> None:
+    pass
+
+
+def _reports_errors(fn: Callable[..., None]) -> Callable[..., None]:
+    """Turn the failures a user can act on into one line and exit code 1."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> None:
+        from oragraphrag.graph import GraphStoreError
+        from oragraphrag.llm import LLMError
+
+        try:
+            fn(*args, **kwargs)
+        except (GraphStoreError, LLMError) as e:
+            err_console.print(f"[red]error:[/red] {escape(str(e))}", soft_wrap=True)
+            raise typer.Exit(1) from e
+
+    return wrapper
 
 
 def _load_config(path: Path | None) -> Config:
@@ -49,7 +90,47 @@ def _resolve_source(source: str | None) -> str | None:
     return source if source.startswith("src_") else source_id_for_folder(source)
 
 
+@app.command("setup-db")
+@_reports_errors
+def setup_db_cmd(
+    config: Path = typer.Option(None, "--config", "-c", help="Path to config.yaml."),  # noqa: B008
+    admin_user: str = typer.Option("ADMIN", "--admin-user", help="Administrator account."),
+) -> None:
+    """Create the application user in a new database.
+
+    Reads the administrator password from the ADB_ADMIN_PASSWORD environment variable and
+    the application user and password from the config. Safe to run again.
+    """
+    from oragraphrag.graph import GraphStore, GraphStoreError
+
+    admin_password = os.environ.get("ADB_ADMIN_PASSWORD", "")
+    if not admin_password:
+        raise GraphStoreError("ADB_ADMIN_PASSWORD is not set")
+    cfg = _load_config(config)
+    store = GraphStore(cfg)
+    created = store.provision_user(admin_password, admin_user=admin_user)
+    console.print(
+        f"[green]{cfg.oracle.username} {'created' if created else 'updated'}[/green] "
+        f"on {cfg.oracle.dsn}"
+    )
+    if cfg.embeddings.provider != "oracle":
+        return
+    store.connect()
+    try:
+        model = cfg.embeddings.oracle.model.upper()
+        if model in store.embedding_models():
+            console.print(f"[green]{model} is loaded[/green]")
+        else:
+            console.print(
+                f"[yellow]{model} is not in the database yet.[/yellow] "
+                "Run scripts/load-model.sh before init-db."
+            )
+    finally:
+        store.close()
+
+
 @app.command("init-db")
+@_reports_errors
 def init_db_cmd(
     config: Path = typer.Option(None, "--config", "-c", help="Path to config.yaml."),  # noqa: B008
     rebuild: bool = typer.Option(False, "--rebuild", help="Drop and recreate schema."),
@@ -83,11 +164,12 @@ def init_db_cmd(
 
 
 @app.command("graphify")
+@_reports_errors
 def graphify_cmd(
     folder: Path = typer.Argument(..., exists=True, file_okay=False, help="Folder to ingest."),  # noqa: B008
     config: Path = typer.Option(None, "--config", "-c", help="Path to config.yaml."),  # noqa: B008
     reextract: bool = typer.Option(
-        False, "--reextract", help="Clear the ledger before ingesting."
+        False, "--reextract", help="Remove what this folder contributed, then ingest it again."
     ),
 ) -> None:
     """Walk a folder and ingest into the property graph."""
@@ -105,7 +187,7 @@ def graphify_cmd(
     store.connect()
     try:
         if reextract:
-            store.clear_ingest_ledger()
+            store.clear_source(source_id)
 
         from oragraphrag.embed_backends import build_embed_backend
 
@@ -150,6 +232,7 @@ def graphify_cmd(
 
 
 @app.command("query")
+@_reports_errors
 def query_cmd(
     question: str = typer.Argument(..., help="The question to answer."),
     config: Path = typer.Option(None, "--config", "-c", help="Path to config.yaml."),  # noqa: B008
@@ -166,6 +249,10 @@ def query_cmd(
             "(hashed via source_id_for_folder) or a literal 'src_<hex>' id."
         ),
     ),
+    explain: bool = typer.Option(
+        False, "--explain", help="Show the axis weights, strongest edges and ranked evidence."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the full result as JSON."),
 ) -> None:
     """Answer a question from the indexed corpus."""
     cfg = _load_config(config)
@@ -201,18 +288,53 @@ def query_cmd(
                     source_filter=source_filter,
                 )
                 result = await pipeline.query(question)
-                console.print(result.answer.text)
+                if as_json:
+                    typer.echo(json.dumps(result.as_dict(), indent=2, ensure_ascii=False))
+                    return
+                if explain:
+                    _print_explanation(result)
+                # Rich would read [P1] as markup and drop the citation markers.
+                console.print(result.answer.text, markup=False, highlight=False)
                 if result.answer.citations:
                     console.print("\n[dim]Citations:[/dim]")
-                    for c in result.answer.citations:
-                        console.print(f"  - {c.source_doc}#{c.source_span}")
+                    for line in result.citation_lines():
+                        console.print(f"  {line}", markup=False, highlight=False)
 
         asyncio.run(_run_query())
     finally:
         store.close()
 
 
+def _print_explanation(result: Any) -> None:
+    table = Table(title="How this question weighted the graph", title_justify="left", box=None)
+    table.add_column("axis")
+    table.add_column("weight", justify="right")
+    table.add_column("")
+    for axis, amp in sorted(result.amplitudes.items(), key=lambda kv: -kv[1]):
+        table.add_row(axis, f"{amp:.2f}", "█" * round(amp * 24))
+    console.print(table)
+    if result.edges_used:
+        edges = Table(title="Strongest edges after reweighting", title_justify="left", box=None)
+        for column in ("subject", "predicate", "object", "axis"):
+            edges.add_column(column, overflow="fold")
+        for column in ("base", "now"):
+            edges.add_column(column, justify="right")
+        for e in sorted(result.edges_used, key=lambda e: -e["weight"])[:8]:
+            edges.add_row(
+                escape(e.get("src_name") or "?"),
+                escape(e["predicate"]),
+                escape(e.get("dst_name") or "?"),
+                e["ontology_axis"],
+                f"{e['base_weight']:.2f}",
+                f"{e['weight']:.2f}",
+            )
+        console.print()
+        console.print(edges)
+    console.print()
+
+
 @app.command("sources")
+@_reports_errors
 def sources_cmd(
     config: Path = typer.Option(None, "--config", "-c", help="Path to config.yaml."),  # noqa: B008
 ) -> None:
@@ -234,6 +356,7 @@ def sources_cmd(
 
 
 @app.command("export")
+@_reports_errors
 def export_cmd(
     out: Path = typer.Option(..., "--out", help="Output JSONL path."),  # noqa: B008
     format: str = typer.Option(
@@ -272,6 +395,7 @@ def export_cmd(
 
 
 @app.command("bench")
+@_reports_errors
 def bench_cmd(
     suite: str = typer.Option(..., "--suite", help="Path to the bench suite JSONL."),
     systems: str = typer.Option(

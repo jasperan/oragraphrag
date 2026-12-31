@@ -9,7 +9,7 @@ axis descriptions.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -30,6 +30,45 @@ class QueryResult:
     amplitudes: dict[str, float]
     edges_used: list[dict[str, Any]]
     latency_ms: dict[str, float]
+    evidence: list[dict[str, Any]] = field(default_factory=list)
+
+    def citation_lines(self) -> list[str]:
+        """One line per cited proposition, labelled with the [P#] used in the answer."""
+        cited = {c.proposition_id for c in self.answer.citations}
+        return [
+            f"[P{n}] {p['source_doc']}#{p['source_span']}"
+            for n, p in enumerate(self.evidence, start=1)
+            if bytes(p["id"]) in cited
+        ]
+
+    def as_dict(self) -> dict[str, Any]:
+        cited = {c.proposition_id for c in self.answer.citations}
+        return {
+            "answer": self.answer.text,
+            "amplitudes": self.amplitudes,
+            "evidence": [
+                {
+                    "label": f"P{n}",
+                    "id": bytes(p["id"]).hex(),
+                    "text": p["text"],
+                    "source": f"{p['source_doc']}#{p['source_span']}",
+                    "cited": bytes(p["id"]) in cited,
+                }
+                for n, p in enumerate(self.evidence, start=1)
+            ],
+            "edges": [
+                {
+                    "subject": e.get("src_name"),
+                    "predicate": e["predicate"],
+                    "object": e.get("dst_name"),
+                    "axis": e["ontology_axis"],
+                    "base_weight": e["base_weight"],
+                    "weight": e["weight"],
+                }
+                for e in sorted(self.edges_used, key=lambda e: -e["weight"])
+            ],
+            "latency_ms": self.latency_ms,
+        }
 
 
 class QueryPipeline:
@@ -82,6 +121,13 @@ class QueryPipeline:
             max_edges=self.cfg.retrieval.max_subgraph_edges,
             source_filter=self.source_filter,
         )
+        if self.source_filter is not None:
+            # An edge can be supported by several sources; only this one's evidence counts.
+            in_scope = self.graph.propositions_in_source(self.source_filter)
+            for e in edges:
+                e["support_propositions"] = [
+                    p for p in e["support_propositions"] if bytes.fromhex(p) in in_scope
+                ]
         t["subgraph_ms"] = (time.perf_counter() - t0) * 1000
 
         t0 = time.perf_counter()
@@ -137,4 +183,5 @@ class QueryPipeline:
             amplitudes=amps,
             edges_used=reweighted,
             latency_ms=t,
+            evidence=props,
         )

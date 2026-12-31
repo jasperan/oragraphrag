@@ -1,7 +1,12 @@
-from typer import unstyle
+import re
+
 from typer.testing import CliRunner
 
 from oragraphrag.cli import app
+
+
+def unstyle(text: str) -> str:
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
 
 runner = CliRunner()
 
