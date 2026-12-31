@@ -96,8 +96,8 @@ What to take from it:
 - The corpus is small enough that vector search already finds the right section 95% of the
   time, so the graph has little left to add. A larger corpus could turn out differently; it
   has not been measured.
-- About a third of the answerable questions are refused by every system, mostly two- and
-  three-hop ones. Many ask for a conclusion the documents do not state.
+- 49 of the 187 answerable questions are refused by all three systems, every one of them two-
+  or three-hop. Many ask for a conclusion the documents do not state.
 - The questions and reference answers were generated, not written by a person.
 
 Per-question results are in [`benchmark_results.json`](benchmark_results.json). To repeat it:
