@@ -24,8 +24,9 @@ up the database.
 folder="$(pwd)"; (cd "$OGR_HOME" && uv run oragraphrag graphify "$folder")
 ```
 
-It blocks until done and prints counts as JSON. Running it again on the same folder skips
-sections already indexed; `--reextract` starts that folder over.
+It blocks until done and prints counts as JSON. Run it again after edits: changed and deleted
+sections are replaced, the rest is skipped. Exit code 1 means some sections failed; running
+it again retries them.
 
 ## Report
 

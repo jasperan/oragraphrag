@@ -25,28 +25,30 @@ uv run oragraphrag query "Why does creating a VECTOR column in the SYSTEM tables
 
 ```text
 Creating a VECTOR column in the SYSTEM tablespace fails with ORA-43853 because
-that tablespace uses manual segment space management [P2, P4], but the VECTOR
-storage layout requires automatic segment space management [P8].
+that tablespace uses manual segment space management [P2, P3, P16], which the
+VECTOR storage layout does not support [P3]. A USERS tablespace with SEGMENT
+SPACE MANAGEMENT AUTO is required instead [P1].
 
 Citations:
+  [P1] errors.md#Common AI Vector Search Errors / ORA-43853
   [P2] errors.md#Common AI Vector Search Errors / ORA-43853
-  [P4] errors.md#Common AI Vector Search Errors / ORA-43853
-  [P8] errors.md#Common AI Vector Search Errors / ORA-43853
+  [P3] errors.md#Common AI Vector Search Errors / ORA-43853
+  [P16] errors.md#Common AI Vector Search Errors / ORA-43853
 ```
 
 `install.sh` starts [`gvenzl/oracle-free`](https://github.com/gvenzl/oci-oracle-free)
 (Oracle AI Database 26ai Free), gives HNSW indexes their vector memory, creates the
 application user with a generated password in `.env`, loads the embedding model and creates
-the schema. It takes under a minute once the image is downloaded, and it is safe to run
+the schema. It takes about a minute once the image and the model are downloaded, and it is safe to run
 again. If port 1521 is taken: `ORACLE_PORT=1621 ./install.sh`.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `graphify <folder>` | Index Markdown, text and PDF files. Sections already indexed are skipped; `--reextract` starts the folder over |
-| `query "..."` | Answer with citations. `--explain` shows the weights and links used, `--source <folder>` searches one folder, `--json` prints everything |
-| `sources` | List what is indexed |
+| `graphify <folder>` | Index Markdown, text and PDF files. Run it again after edits: new sections are added, changed and deleted ones are replaced, the rest is skipped |
+| `query "..."` | Answer with citations. `--explain` shows the weights, links and facts used, `--source <folder>` searches one folder, `--json` prints everything |
+| `sources` | List the indexed folders |
 | `export --out train.jsonl` | Write the graph as JSONL for fine-tuning |
 | `bench` | Compare retrieval systems on a question suite |
 | `setup-db`, `init-db` | Create the user and the schema (`install.sh` runs both) |
@@ -57,7 +59,7 @@ There is also a terminal UI (`cd gotui && go run .`) and a Claude Code command,
 ## How it works
 
 1. **Ingest.** The LLM turns each section into short facts, each with
-   subject-predicate-object links. Every link gets one of five axes: causal, taxonomic,
+   subject-predicate-object links where they apply. Every link gets one of five axes: causal, taxonomic,
    temporal, definitional or exemplification. Facts, entities and vectors are written to
    tables, and `CREATE PROPERTY GRAPH` puts a graph over them.
 2. **Weigh.** The question's vector is compared with one vector per axis, and each link is
@@ -68,7 +70,8 @@ There is also a terminal UI (`cd gotui && go run .`) and a Claude Code command,
    weight(link) = base_weight(link) * amp(axis of link)
    ```
 3. **Walk.** Vector search finds the starting entities and facts, a graph query collects
-   their neighbourhood, and personalized PageRank ranks it with those weights.
+   their neighbourhood, and personalized PageRank ranks it with those weights. That ranking
+   is merged with the plain vector ranking.
 4. **Answer.** The LLM reads the best facts and the passages they came from, and cites the
    facts. If they do not answer the question it says so.
 
@@ -77,27 +80,30 @@ There is also a terminal UI (`cd gotui && go run .`) and a Claude Code command,
 ## Benchmark
 
 Does weighting the graph by the question beat plain vector search? **Not on this corpus.**
-All three systems score about the same.
+The three systems are within noise of each other.
 
 | System | Correctness (0-4) | 1 hop | 2 hops | 3 hops | Evidence recall | Prompt tokens | Latency |
 |---|---|---|---|---|---|---|---|
-| Vector search only | 2.63 | 3.78 | 1.75 | 1.37 | 0.95 | 1334 | 5.5 s |
-| Graph, fixed weights | 2.58 | 3.79 | 1.71 | 1.13 | 0.94 | 1285 | 5.4 s |
-| Graph, weights set by the question (default) | 2.55 | 3.74 | 1.74 | 0.97 | 0.94 | 1285 | 5.5 s |
+| Vector search only | 2.53 | 3.75 | 1.66 | 1.53 | 0.94 | 1313 | 5.5 s |
+| Graph, fixed weights | 2.57 | 3.75 | 1.78 | 1.43 | 0.94 | 1268 | 5.6 s |
+| Graph, weights set by the question (default) | 2.49 | 3.81 | 1.56 | 1.37 | 0.94 | 1268 | 6.0 s |
 
-197 questions over 8 short documents on Oracle vector search: 80 one-hop, 77 two-hop, 30
-three-hop and 10 that the documents cannot answer. All systems use the same facts, LLM
-(Grok 4.3) and answer prompt, and the LLM also grades. Token counts are estimates (characters
-divided by 4), and latency was measured with 8 questions in parallel. One run on the container
-above.
+The score is the mean over 187 questions about 8 short documents on Oracle vector search: 80
+one-hop, 77 two-hop and 30 three-hop. Another 10 questions have no answer in the documents,
+and every system declined all of them. All systems use the same facts, LLM (Grok 4.3) and
+answer prompt, and the LLM also grades. Tokens are estimates (characters divided by 4), and
+latency was measured with 8 questions in parallel on a machine that was also doing other
+work, so read it as a rough figure. One run, on the container above.
 
 What to take from it:
 
-- The corpus is small enough that vector search already finds the right section 95% of the
-  time, so the graph has little left to add. A larger corpus could turn out differently; it
-  has not been measured.
-- 49 of the 187 answerable questions are refused by all three systems, every one of them two-
-  or three-hop. Many ask for a conclusion the documents do not state.
+- Weighted minus vector-only is -0.04, with a 95% bootstrap interval of -0.17 to +0.08.
+  Weighted minus fixed weights is -0.07 (-0.18 to +0.03).
+- The corpus is too small to show much. Vector search already finds 94% of the right sections,
+  and the weights change which facts reach the LLM for 18 of the 197 questions; for most of the
+  others they only change the order. A larger corpus has not been measured.
+- 52 answerable questions are refused by all three systems, every one of them two- or
+  three-hop. Many ask for a conclusion the documents do not state.
 - The questions and reference answers were generated, not written by a person.
 
 Per-question results are in [`benchmark_results.json`](benchmark_results.json). To repeat it:
@@ -115,14 +121,14 @@ setting can be overridden from the environment, for example `OGR__RETRIEVAL__AMP
 ### LLM
 
 - **OCI Generative AI** (default, Grok 4.3): signs in with `~/.oci/config`. Export
-  `OCI_COMPARTMENT_ID`.
+  `OCI_COMPARTMENT_ID`. Without that file it uses the instance principal of an OCI machine.
 - **Ollama**: `docker compose --profile ollama up -d`, pull a model, and set
   `OGR__LLM__PROVIDER=ollama`. Small models extract fewer facts.
 
 ### Your own Oracle database
 
-Run `./install.sh --no-db`, set `OGR__ORACLE__*` in `.env`, then `uv run oragraphrag setup-db`
-(with `ORACLE_ADMIN_PASSWORD`, and `--admin-user ADMIN` on Autonomous Database),
+Run `./install.sh --no-db`, set `OGR__ORACLE__*` and `ORACLE_ADMIN_PASSWORD` in `.env`, then run
+`uv run oragraphrag setup-db` (with `--admin-user ADMIN` on Autonomous Database),
 `./scripts/load-model.sh` and `uv run oragraphrag init-db`. It needs 23ai or later.
 
 ### Vector indexes

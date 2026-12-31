@@ -157,9 +157,9 @@ per node.
 \label{sec:method-assembly}
 
 For each edge, we score its supporting propositions as
-$\mathrm{score}(p) = \max(\mathrm{act}(s), \mathrm{act}(o)) \cdot
-(0.5 + \mathrm{seed\_sim}(p))$, dedupe by max across edges, and pick
-the top-$M$. The selected propositions are rendered into a strict-grounding
+$\mathrm{score}(p) = \max(\mathrm{act}(s), \mathrm{act}(o)) \cdot w(e) \cdot
+(0.5 + \mathrm{seed\_sim}(p))$, dedupe by max across edges, merge the ranking with
+the vector ranking by reciprocal rank fusion, and pick the top-$M$. The selected propositions are rendered into a strict-grounding
 LLM prompt that requires \texttt{[P\#]} citations; the response is parsed
 back into structured \texttt{Citation} objects.
 
@@ -228,7 +228,7 @@ embedding model.
 
 \paragraph{Correctness.} The three systems are close (Table~\ref{tab:main}).
 Reweighting shows no gain over static weights or over vector-only retrieval,
-including on multi-hop questions. Vector retrieval already reaches 0.95
+including on multi-hop questions. Vector retrieval already reaches 0.94
 evidence recall on this corpus, which leaves the graph little to add.
 \paragraph{Axis activation patterns.} TODO: discuss Figure~\ref{fig:heatmap}.
 

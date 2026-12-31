@@ -1,15 +1,15 @@
 % From benchmark_results.json.
 \begin{table}[h]
   \centering
-  \caption{Mean scores over the 197-question suite; tokens and latency are medians.}
+  \caption{Mean scores over the 187 answerable questions; tokens and latency are medians over all 197.}
   \label{tab:main}
   \begin{tabular}{lccccc}
     \toprule
     System & Correctness & Cit.\ P & Cit.\ R & Tokens/q & Latency $p_{50}$ \\
     \midrule
-    naive\_rag           & 2.63 & 0.79 & 0.58 & 1334 & 5.5\,s \\
-    oragraphrag\_static  & 2.58 & 0.79 & 0.56 & 1285 & 5.4\,s \\
-    oragraphrag          & 2.55 & 0.79 & 0.55 & 1285 & 5.5\,s \\
+    naive\_rag           & 2.53 & 0.78 & 0.56 & 1313 & 5.5\,s \\
+    oragraphrag\_static  & 2.57 & 0.77 & 0.56 & 1268 & 5.6\,s \\
+    oragraphrag          & 2.49 & 0.76 & 0.58 & 1268 & 6.0\,s \\
     \bottomrule
   \end{tabular}
 \end{table}
