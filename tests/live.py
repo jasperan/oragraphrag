@@ -1,7 +1,7 @@
 """Connection for the tests marked `oracle` / `llm`.
 
     OGR_TEST_PASSWORD   required
-    OGR_TEST_DSN        default localhost:1521/myatp
+    OGR_TEST_DSN        default localhost:1521/FREEPDB1
     OGR_TEST_USER       default ORAGRAPH
     OGR_TEST_LLM        default ollama; oci_grok also works
 
@@ -25,7 +25,7 @@ def settings() -> dict:
         "oracle": {
             "username": os.environ.get("OGR_TEST_USER", "ORAGRAPH"),
             "password": os.environ["OGR_TEST_PASSWORD"],
-            "dsn": os.environ.get("OGR_TEST_DSN", "localhost:1521/myatp"),
+            "dsn": os.environ.get("OGR_TEST_DSN", "localhost:1521/FREEPDB1"),
         },
         "embeddings": {"provider": "oracle", "dim": DIM},
         "llm": {

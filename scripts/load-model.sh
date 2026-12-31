@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 : "${OGR__ORACLE__PASSWORD:?set it in .env}"
 user="${OGR__ORACLE__USERNAME:-ORAGRAPH}"
 # onnx2oracle reads the connection from the environment, which keeps it out of `ps`.
-export ORACLE_DSN="$user/$OGR__ORACLE__PASSWORD@${OGR__ORACLE__DSN:-localhost:1521/myatp}"
+export ORACLE_DSN="$user/$OGR__ORACLE__PASSWORD@${OGR__ORACLE__DSN:-localhost:1521/FREEPDB1}"
 
 if uv run python - <<'PY'
 import sys

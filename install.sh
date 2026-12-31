@@ -27,16 +27,14 @@ uv sync --quiet
 
 if [ ! -f .env ]; then
   say "writing .env with generated passwords"
-  # 12-30 characters with upper, lower and digit, as Autonomous Database requires.
   password() { printf 'Og%sZ9' "$(od -An -N10 -tx1 /dev/urandom | tr -d ' \n')"; }
   port="${ORACLE_PORT:-1521}"
   (
     umask 077
     sed -e "s|^ORACLE_PORT=.*|ORACLE_PORT=$port|" \
-        -e "s|^ADB_ADMIN_PASSWORD=.*|ADB_ADMIN_PASSWORD=$(password)|" \
-        -e "s|^ADB_WALLET_PASSWORD=.*|ADB_WALLET_PASSWORD=$(password)|" \
+        -e "s|^ORACLE_ADMIN_PASSWORD=.*|ORACLE_ADMIN_PASSWORD=$(password)|" \
         -e "s|^OGR__ORACLE__PASSWORD=.*|OGR__ORACLE__PASSWORD=$(password)|" \
-        -e "s|^OGR__ORACLE__DSN=.*|OGR__ORACLE__DSN=localhost:$port/myatp|" \
+        -e "s|^OGR__ORACLE__DSN=.*|OGR__ORACLE__DSN=localhost:$port/FREEPDB1|" \
         .env.example > .env
   )
 fi
@@ -49,15 +47,32 @@ fi
 command -v docker >/dev/null || fail "docker is required (or use --no-db)"
 set -a; . ./.env; set +a
 
-say "starting Oracle (first run downloads a 12 GB image)"
-docker compose up -d adb-free
+say "starting Oracle (first run downloads a 4 GB image)"
+docker compose up -d oracle
+wait_ready() {
+  for _ in $(seq 1 200); do
+    [ "$(docker inspect -f '{{.State.Health.Status}}' oragraphrag-db)" = healthy ] && return
+    sleep 3
+  done
+  fail "not healthy after 10 minutes: docker logs oragraphrag-db"
+}
+sysdba() {
+  printf 'whenever sqlerror exit failure\nset heading off feedback off pagesize 0\n%s\n' "$1" |
+    docker exec -i oragraphrag-db sqlplus -s / as sysdba
+}
 say "waiting for the database"
-for i in $(seq 1 120); do
-  state="$(docker inspect -f '{{.State.Health.Status}}' oragraphrag-adb-free)"
-  [ "$state" = healthy ] && break
-  [ "$i" = 120 ] && fail "not healthy after 10 minutes: docker logs oragraphrag-adb-free"
-  sleep 5
-done
+wait_ready
+
+# HNSW indexes live in vector memory. It is 0 in this image and only changes with a restart.
+# 512M of the 1.5 GB SGA; above 1024M the database does not open.
+pool="$(sysdba "select value from v\$parameter where name = 'vector_memory_size';" | tr -d '[:space:]')" ||
+  fail "could not read vector_memory_size: docker logs oragraphrag-db"
+if [ "$pool" = 0 ]; then
+  say "vector memory for HNSW indexes (restarts the database)"
+  sysdba 'alter system set vector_memory_size=512M scope=spfile;' || fail "could not set vector_memory_size"
+  docker restart -t 120 oragraphrag-db >/dev/null
+  wait_ready
+fi
 
 say "application user"
 uv run oragraphrag setup-db

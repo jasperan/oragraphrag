@@ -289,3 +289,12 @@ def test_init_db_on_an_existing_schema_says_how_to_rebuild(store):
     store.init_db(rebuild=True, axis_vectors=_zero_axis_vectors())
     with pytest.raises(GraphStoreError, match="--rebuild"):
         store.init_db(rebuild=False, axis_vectors=_zero_axis_vectors())
+
+
+def test_init_db_builds_the_hnsw_indexes_it_reports(store):
+    kind = store.init_db(rebuild=True, axis_vectors=_zero_axis_vectors())
+    with store._conn() as c, c.cursor() as cur:
+        cur.execute("SELECT index_subtype FROM user_indexes WHERE index_type = 'VECTOR'")
+        subtypes = {row[0] for row in cur.fetchall()}
+    expected = {"hnsw": "INMEMORY_NEIGHBOR_GRAPH_HNSW", "ivf": "NEIGHBOR_PARTITIONS_IVF"}
+    assert subtypes == {expected[kind]}

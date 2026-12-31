@@ -99,18 +99,18 @@ def _resolve_source(source: str | None) -> str | None:
 @_reports_errors
 def setup_db_cmd(
     config: Path = typer.Option(None, "--config", "-c", help="Path to config.yaml."),  # noqa: B008
-    admin_user: str = typer.Option("ADMIN", "--admin-user", help="Administrator account."),
+    admin_user: str = typer.Option("SYSTEM", "--admin-user", help="Administrator account."),
 ) -> None:
     """Create the application user in a new database.
 
-    Reads the administrator password from the ADB_ADMIN_PASSWORD environment variable and
+    Reads the administrator password from the ORACLE_ADMIN_PASSWORD environment variable and
     the application user and password from the config. Safe to run again.
     """
     from oragraphrag.graph import GraphStore, GraphStoreError
 
-    admin_password = os.environ.get("ADB_ADMIN_PASSWORD", "")
+    admin_password = os.environ.get("ORACLE_ADMIN_PASSWORD", "")
     if not admin_password:
-        raise GraphStoreError("ADB_ADMIN_PASSWORD is not set")
+        raise GraphStoreError("ORACLE_ADMIN_PASSWORD is not set")
     cfg = _load_config(config)
     store = GraphStore(cfg)
     created = store.provision_user(admin_password, admin_user=admin_user)
@@ -154,15 +154,20 @@ def init_db_cmd(
         try:
             emb = Embedder(cfg, backend=build_embed_backend(cfg, store))
             axes = await build_axis_vectors(emb)
-            store.init_db(
+            return store.init_db(
                 rebuild=rebuild,
                 axis_vectors={k: v.tolist() for k, v in axes.items()},
             )
         finally:
             store.close()
 
-    asyncio.run(_go())
-    console.print("[green]init-db complete[/green]")
+    index = asyncio.run(_go())
+    if index != cfg.oracle.vector_index:
+        console.print(
+            "[yellow]Vector memory is too small for HNSW, so IVF indexes were built.[/yellow] "
+            "Raise vector_memory_size, then run init-db --rebuild."
+        )
+    console.print(f"[green]init-db complete[/green] ({index.upper()} vector indexes)")
 
 
 @app.command("graphify")

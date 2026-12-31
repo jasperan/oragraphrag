@@ -24,7 +24,11 @@ async def run(question: str, cfg: Config) -> dict:
     try:
         emb = Embedder(cfg, backend=build_embed_backend(cfg, store))
         async with LLM(cfg) as llm:
-            answerer = Answerer(llm=llm, token_budget=cfg.answer.token_budget)
+            answerer = Answerer(
+                llm=llm,
+                token_budget=cfg.answer.token_budget,
+                max_passages=cfg.answer.max_passages,
+            )
             t0 = time.perf_counter()
             q_vec = (await emb.embed([question]))[0]
             seeds = store.vector_search_propositions(
@@ -33,6 +37,6 @@ async def run(question: str, cfg: Config) -> dict:
             evidence = store.fetch_propositions([s["id"] for s in seeds])
             answer = await answerer.answer(question=question, propositions=evidence)
             latency_ms = (time.perf_counter() - t0) * 1000
-        return result_record(question, answer, evidence, latency_ms)
+        return result_record(answer, evidence, latency_ms)
     finally:
         store.close()

@@ -55,6 +55,8 @@ def sql_identifier(name: str) -> str:
 DatabaseError = oracledb.DatabaseError
 
 _VECTOR_ORGANIZATION = {"ivf": "NEIGHBOR PARTITIONS", "hnsw": "INMEMORY NEIGHBOR GRAPH"}
+# ORA-51962: the vector memory area is out of space; ORA-04033: it cannot grow.
+_NO_VECTOR_MEMORY = {51962, 4033}
 
 
 class GraphStoreError(RuntimeError):
@@ -105,7 +107,7 @@ class GraphStore:
             raise GraphStoreError(f"cannot connect to {ora.username}@{ora.dsn}: {e}") from e
         self._pool = pool
 
-    def provision_user(self, admin_password: str, *, admin_user: str = "ADMIN") -> bool:
+    def provision_user(self, admin_password: str, *, admin_user: str = "SYSTEM") -> bool:
         """Create the application user, or reset its password. Returns True if created."""
         user = sql_identifier(self.cfg.oracle.username).upper()
         password = self.cfg.oracle.password
@@ -163,14 +165,15 @@ class GraphStore:
 
     # ---------- DDL ----------
 
-    def init_db(self, *, rebuild: bool, axis_vectors: dict[str, list[float]]) -> None:
+    def init_db(self, *, rebuild: bool, axis_vectors: dict[str, list[float]]) -> str:
+        """Create the schema. Returns the kind of vector index built, `hnsw` or `ivf`."""
+        index = self.cfg.oracle.vector_index
         dim = self.cfg.embeddings.dim
         schema_sql = (
             files("oragraphrag.sql")
             .joinpath("schema.sql")
             .read_text()
             .replace(":dim", str(dim))
-            .replace(":vector_organization", _VECTOR_ORGANIZATION[self.cfg.oracle.vector_index])
         )
         with self._conn() as c, c.cursor() as cur:
             try:
@@ -190,6 +193,7 @@ class GraphStore:
                         "DROP TABLE Mentions PURGE",
                         "DROP TABLE Rel PURGE",
                         "DROP TABLE Proposition PURGE",
+                        "DROP TABLE Passage PURGE",
                         "DROP TABLE Entity PURGE",
                         "DROP TABLE Ontology_Axis PURGE",
                         "DROP TABLE Ingest_Ledger PURGE",
@@ -201,7 +205,7 @@ class GraphStore:
                             if not _is_drop_target_missing(e):
                                 raise
                 for stmt in self._split_sql(schema_sql):
-                    cur.execute(stmt)
+                    index = self._create(cur, stmt, index)
                 for name, vec in axis_vectors.items():
                     cur.execute(
                         "INSERT INTO Ontology_Axis (name, description, axis_embedding) "
@@ -211,6 +215,7 @@ class GraphStore:
                         v=_vec(vec),
                     )
                 c.commit()
+                return index
             except oracledb.DatabaseError as e:
                 c.rollback()
                 code = getattr(e.args[0], "code", None) if e.args else None
@@ -222,6 +227,19 @@ class GraphStore:
             except Exception:
                 c.rollback()
                 raise
+
+    @staticmethod
+    def _create(cur, stmt: str, index: str) -> str:
+        """Run one schema statement. An HNSW index that does not fit is built as IVF."""
+        try:
+            cur.execute(stmt.replace(":vector_organization", _VECTOR_ORGANIZATION[index]))
+        except oracledb.DatabaseError as e:
+            code = getattr(e.args[0], "code", None) if e.args else None
+            if index != "hnsw" or code not in _NO_VECTOR_MEMORY:
+                raise
+            index = "ivf"
+            cur.execute(stmt.replace(":vector_organization", _VECTOR_ORGANIZATION[index]))
+        return index
 
     @staticmethod
     def _split_sql(text: str) -> list[str]:
@@ -366,16 +384,19 @@ class GraphStore:
         source_span: str,
         embedding: list[float],
         source_id: str,
+        passage_id: bytes | None = None,
     ) -> bytes:
         out_id = cur.var(oracledb.DB_TYPE_RAW)
         cur.execute(
-            "INSERT INTO Proposition (text, source_doc, source_span, embedding, source_id) "
-            "VALUES (:t, :d, :s, :v, :sid) RETURNING id INTO :id",
+            "INSERT INTO Proposition "
+            "(text, source_doc, source_span, embedding, source_id, passage_id) "
+            "VALUES (:t, :d, :s, :v, :sid, :passage) RETURNING id INTO :id",
             t=text,
             d=source_doc,
             s=source_span,
             v=_vec(embedding),
             sid=source_id,
+            passage=passage_id,
             id=out_id,
         )
         return out_id.getvalue()[0]
@@ -556,6 +577,18 @@ class GraphStore:
                         source_id=unit.source_id,
                     )
 
+                passage_id = None
+                if unit.text and unit.propositions:
+                    out_id = cur.var(oracledb.DB_TYPE_RAW)
+                    cur.execute(
+                        "INSERT INTO Passage (text, source_id) "
+                        "VALUES (:t, :sid) RETURNING id INTO :id",
+                        t=unit.text,
+                        sid=unit.source_id,
+                        id=out_id,
+                    )
+                    passage_id = out_id.getvalue()[0]
+
                 rels = 0
                 for prop in unit.propositions:
                     pid = self._upsert_proposition(
@@ -565,6 +598,7 @@ class GraphStore:
                         source_span=unit.section_path,
                         embedding=prop.embedding,
                         source_id=unit.source_id,
+                        passage_id=passage_id,
                     )
                     mentions = {
                         (name, role): float(triple.confidence)
@@ -840,6 +874,7 @@ class GraphStore:
                     sid=source_id,
                 )
                 cur.execute("DELETE FROM Proposition WHERE source_id = :sid", sid=source_id)
+                cur.execute("DELETE FROM Passage WHERE source_id = :sid", sid=source_id)
                 cur.execute(
                     "DELETE FROM Entity e WHERE "
                     "NOT EXISTS (SELECT 1 FROM Mentions m WHERE m.entity_id = e.id) AND "
@@ -953,12 +988,13 @@ class GraphStore:
             return []
         placeholders = ", ".join(f":i{i}" for i in range(len(ids)))
         bind: dict[str, object] = {f"i{i}": v for i, v in enumerate(ids)}
-        where = f"id IN ({placeholders})"
+        where = f"p.id IN ({placeholders})"
         if source_filter is not None:
-            where += " AND source_id = :sid"
+            where += " AND p.source_id = :sid"
             bind["sid"] = source_filter
         sql = (
-            "SELECT id, text, source_doc, source_span FROM Proposition "
+            "SELECT p.id, p.text, p.source_doc, p.source_span, g.id, g.text "
+            "FROM Proposition p LEFT JOIN Passage g ON g.id = p.passage_id "
             f"WHERE {where}"
         )
         with self._conn() as c, c.cursor() as cur:
@@ -969,6 +1005,8 @@ class GraphStore:
                     "text": r[1].read() if hasattr(r[1], "read") else (r[1] or ""),
                     "source_doc": r[2],
                     "source_span": r[3],
+                    "passage_id": r[4],
+                    "passage": r[5].read() if hasattr(r[5], "read") else r[5],
                 }
                 for r in cur.fetchall()
             }

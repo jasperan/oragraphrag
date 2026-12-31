@@ -36,6 +36,7 @@ class IngestUnit:
     source_id: str
     entities: tuple[IngestEntity, ...]
     propositions: tuple[IngestProposition, ...]
+    text: str = ""
 
 
 @dataclass(frozen=True, slots=True)

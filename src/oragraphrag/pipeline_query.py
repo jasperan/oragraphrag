@@ -88,7 +88,11 @@ class QueryPipeline:
         self.llm = llm
         self.axis_vectors = {k: np.asarray(v, dtype=np.float32) for k, v in axis_vectors.items()}
         self.source_filter = source_filter
-        self._answerer = Answerer(llm=llm, token_budget=cfg.answer.token_budget)
+        self._answerer = Answerer(
+            llm=llm,
+            token_budget=cfg.answer.token_budget,
+            max_passages=cfg.answer.max_passages,
+        )
 
     async def query(self, question: str) -> QueryResult:
         t: dict[str, float] = {}

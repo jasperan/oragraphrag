@@ -27,6 +27,7 @@ class Citation:
 class AnswerResult:
     text: str
     citations: list[Citation]
+    prompt_chars: int = 0
 
 
 NO_INFO = "I don't have information about that in the indexed corpus."
@@ -54,7 +55,9 @@ class Answerer:
         llm: Any,
         token_budget: int,
         template_text: str | None = None,
+        max_passages: int = 0,
     ) -> None:
+        self._max_passages = max_passages
         self._llm = llm
         self._budget = token_budget
         text = template_text or (
@@ -82,6 +85,21 @@ class Answerer:
             keep.append(p)
         return keep
 
+    def _passages(self, propositions: list[dict], used_chars: int) -> list[dict]:
+        """Distinct source passages of the best propositions, best first, within the budget."""
+        passages: dict[bytes, dict] = {}
+        room = self._budget * 4 - used_chars
+        for n, p in enumerate(propositions, start=1):
+            text, key = p.get("passage"), p.get("passage_id")
+            if not text:
+                continue
+            if key in passages:
+                passages[key]["labels"].append(f"P{n}")
+            elif len(passages) < self._max_passages and len(text) <= room:
+                room -= len(text)
+                passages[key] = {"labels": [f"P{n}"], "text": text}
+        return list(passages.values())
+
     async def answer(
         self,
         *,
@@ -108,7 +126,12 @@ class Answerer:
             }
             for p in propositions
         ]
-        prompt = self._tmpl.render(question=question, propositions=items)
+        used = len(question) + sum(len(i["text"]) + 100 for i in items)
+        prompt = self._tmpl.render(
+            question=question,
+            propositions=items,
+            passages=self._passages(propositions, used),
+        )
         text = await self._llm.complete(prompt, temperature=0.0)
         if not isinstance(text, str):
             text = str(text)
@@ -130,4 +153,4 @@ class Answerer:
                             source_span=p.get("source_span", ""),
                         )
                     )
-        return AnswerResult(text=text, citations=citations)
+        return AnswerResult(text=text, citations=citations, prompt_chars=len(prompt))

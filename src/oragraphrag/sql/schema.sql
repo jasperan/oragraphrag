@@ -13,8 +13,18 @@ CREATE TABLE Entity (
 CREATE UNIQUE INDEX entity_name_uq ON Entity (LOWER(name));
 CREATE INDEX entity_source_ix ON Entity (source_id);
 
+-- The text a proposition was extracted from. Extraction keeps short facts and drops details
+-- such as commands and conditions, so the answer is written from the passage.
+CREATE TABLE Passage (
+  id           RAW(16) DEFAULT SYS_GUID() PRIMARY KEY,
+  text         CLOB NOT NULL,
+  source_id    VARCHAR2(64) DEFAULT 'default' NOT NULL
+);
+CREATE INDEX passage_source_ix ON Passage (source_id);
+
 CREATE TABLE Proposition (
   id           RAW(16) DEFAULT SYS_GUID() PRIMARY KEY,
+  passage_id   RAW(16) REFERENCES Passage(id),
   text         CLOB NOT NULL,
   source_doc   VARCHAR2(512 CHAR),
   source_span  VARCHAR2(1024 CHAR),

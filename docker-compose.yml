@@ -1,24 +1,21 @@
 services:
-  # Oracle AI Database 26ai, Autonomous edition, free container. Vectors, HNSW indexes, the
-  # property graph and the embedding model all live here.
-  adb-free:
-    image: ghcr.io/oracle/adb-free:latest-26ai
-    container_name: oragraphrag-adb-free
+  # Oracle AI Database 26ai Free, Gerald Venzl's image. Vectors, the property graph and the
+  # embedding model all live here.
+  oracle:
+    image: ghcr.io/gvenzl/oracle-free:23.26.4
+    container_name: oragraphrag-db
     ports:
       - "127.0.0.1:${ORACLE_PORT:-1521}:1521"
     environment:
-      - WORKLOAD_TYPE=ATP
-      - ADMIN_PASSWORD=${ADB_ADMIN_PASSWORD:?run ./install.sh first, it writes .env}
-      - WALLET_PASSWORD=${ADB_WALLET_PASSWORD:?run ./install.sh first, it writes .env}
-      - START_ORDS=false
-    # The image's own check passes before the ADMIN password is set; the marker file is
-    # written once the database accepts logins.
+      # SYS and SYSTEM password, applied when the data volume is first created.
+      - ORACLE_PASSWORD=${ORACLE_ADMIN_PASSWORD:?run ./install.sh first, it writes .env}
+    volumes:
+      - oragraphrag-db-data:/opt/oracle/oradata
     healthcheck:
-      test: ["CMD-SHELL", "test -f /u01/container_state/MYATP.plugged && $$RUNTIME_SCRIPTS/healthcheck.sh >/dev/null"]
+      test: ["CMD", "healthcheck.sh"]
       interval: 5s
       timeout: 10s
       retries: 120
-    # The data lives in the container: `docker compose stop` keeps it, `down` deletes it.
     restart: unless-stopped
 
   # Optional local LLM: docker compose --profile ollama up -d
@@ -33,4 +30,5 @@ services:
     restart: unless-stopped
 
 volumes:
+  oragraphrag-db-data:
   oragraphrag-ollama-data:

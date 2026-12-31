@@ -177,6 +177,7 @@ class IngestPipeline:
                 source_id=self.source_id,
                 entities=entities,
                 propositions=ingest_props,
+                text=buf.text,
             )
         )
         stats["entities"] += written.entities

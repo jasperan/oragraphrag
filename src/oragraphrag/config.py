@@ -50,10 +50,10 @@ class EmbeddingsConfig(BaseModel):
 class OracleConfig(BaseModel):
     username: str = "ORAGRAPH"
     password: str = ""
-    dsn: str = "localhost:1521/myatp"
-    # ivf keeps the index on disk and always fits. hnsw needs vector memory: the free
-    # Autonomous Database container often cannot grant it (ORA-04033).
-    vector_index: Literal["ivf", "hnsw"] = "ivf"
+    dsn: str = "localhost:1521/FREEPDB1"
+    # hnsw lives in vector memory (install.sh sets vector_memory_size); an index that does
+    # not fit there is built as ivf, which lives on disk.
+    vector_index: Literal["hnsw", "ivf"] = "hnsw"
     pool_min: int = 1
     pool_max: int = 8
 
@@ -78,6 +78,8 @@ class RetrievalConfig(BaseModel):
 
 class AnswerConfig(BaseModel):
     token_budget: int = 4000
+    # Source passages behind the best propositions, given to the LLM with them.
+    max_passages: int = 5
 
 
 class IngestConfig(BaseModel):

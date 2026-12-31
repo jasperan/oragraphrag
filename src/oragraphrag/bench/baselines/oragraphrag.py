@@ -28,7 +28,7 @@ async def run(question: str, cfg: Config) -> dict:
             t0 = time.perf_counter()
             result = await pipeline.query(question)
             latency_ms = (time.perf_counter() - t0) * 1000
-        return result_record(question, result.answer, result.evidence, latency_ms)
+        return result_record(result.answer, result.evidence, latency_ms)
     finally:
         store.close()
 

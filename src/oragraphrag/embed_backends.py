@@ -20,9 +20,8 @@ import numpy as np
 from oragraphrag.config import Config
 from oragraphrag.graph import sql_identifier
 
-
 # Every database session that embeds loads its own copy of the model (134 MB for MiniLM).
-# A few at once exceed the free container's memory limit (ORA-04036), so take turns.
+# Many at once slow down, then exceed the free container's 2 GB limit (ORA-04036): take turns.
 _ORACLE_EMBED_LOCK = threading.Lock()
 
 

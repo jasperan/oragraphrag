@@ -22,7 +22,7 @@ embeddings:
 oracle:
   username: ORAGRAPH
   # password and dsn: see .env (OGR__ORACLE__PASSWORD, OGR__ORACLE__DSN)
-  vector_index: ivf           # hnsw needs vector memory; the free container often lacks it
+  vector_index: hnsw          # ivf is the fallback when vector_memory_size is too small
   pool_min: 1
   pool_max: 8
 
@@ -39,6 +39,7 @@ retrieval:
 
 answer:
   token_budget: 4000
+  max_passages: 5             # source text behind the best facts; 0 = facts only
 
 ingest:
   span_max_tokens: 1200
