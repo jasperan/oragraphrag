@@ -57,7 +57,9 @@ func commandOptions() []huh.Option[string] {
 // newCommandMenu is the dashboard: a single Select over the real CLI verbs,
 // plus an explicit quit row so neither front-end needs to guess an exit key.
 func newCommandMenu() (*huh.Form, *string) {
+	// Starting on the first verb also keeps the list scrolled to its top.
 	chosen := new(string)
+	*chosen = verbs()[0].Verb
 	options := commandOptions()
 
 	f := form(huh.NewGroup(

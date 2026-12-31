@@ -1,5 +1,5 @@
-{"id":"q1","question":"What does the VECTOR datatype store?","gold_answer":"It stores fixed-length numeric vectors used for AI Vector Search.","gold_doc_ids":["concepts.md#Vectors"],"hops":1}
-{"id":"q2","question":"What is HNSW used for?","gold_answer":"HNSW is an approximate nearest-neighbor index for VECTOR columns.","gold_doc_ids":["concepts.md#Indexes"],"hops":1}
-{"id":"q3","question":"Which 23ai feature enables ANN search?","gold_answer":"AI Vector Search via the VECTOR datatype and HNSW or IVF indexes.","gold_doc_ids":["concepts.md#Vectors","concepts.md#Indexes"],"hops":2}
-{"id":"q4","question":"Which package exposes vector PL/SQL APIs?","gold_answer":"DBMS_VECTOR.","gold_doc_ids":["plsql.md#DBMS_VECTOR"],"hops":1}
-{"id":"q5","question":"Which 23ai version introduced property graphs in SQL?","gold_answer":"Oracle Database 23ai.","gold_doc_ids":["concepts.md#PropertyGraphs"],"hops":1}
+{"id": "q001", "question": "What does the VECTOR datatype store?", "gold_answer": "The VECTOR datatype stores fixed-length numeric vectors with a declared dimension and element format.", "gold_doc_ids": ["vectors.md#datatype"], "hops": 1}
+{"id": "q011", "question": "What does HNSW stand for in Oracle 23ai?", "gold_answer": "Hierarchical Navigable Small World.", "gold_doc_ids": ["indexes.md#HNSW"], "hops": 1}
+{"id": "q077", "question": "How is ORA-51962 resolved?", "gold_answer": "ALTER SYSTEM SET vector_memory_size=512M SCOPE=SPFILE, then restart the database.", "gold_doc_ids": ["errors.md#ORA-51962"], "hops": 1}
+{"id": "q081", "question": "What VECTOR format works with HNSW indexes by default?", "gold_answer": "FLOAT32, the default VECTOR format, is what HNSW indexes consume in standard configurations.", "gold_doc_ids": ["vectors.md#format", "indexes.md#HNSW"], "hops": 2}
+{"id": "q188", "question": "What is the capital of France?", "gold_answer": "I don't have information about that in the indexed corpus.", "gold_doc_ids": [], "hops": 0, "negative_control": true}

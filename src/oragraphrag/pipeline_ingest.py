@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -48,12 +48,15 @@ class IngestPipeline:
         embedder: Any,
         extractor: Any,
         source_id: str = "default",
+        on_buffer: Callable[[], None] = lambda: None,
     ) -> None:
         self.cfg = cfg
         self.graph = graph
         self.embedder = embedder
         self.extractor = extractor
         self.source_id = source_id
+        self.on_buffer = on_buffer
+        self.failures: list[tuple[Buffer, Exception]] = []
         self._entities: set[str] = set()
         self._rels: set[tuple[str, str, str]] = set()
 
@@ -62,6 +65,7 @@ class IngestPipeline:
             "buffers": 0,
             "skipped": 0,
             "failed": 0,
+            "empty": 0,
             "propositions": 0,
             "rels": 0,
             "entities": 0,
@@ -69,6 +73,12 @@ class IngestPipeline:
         sem = asyncio.Semaphore(self.cfg.ingest.extract_concurrency)
 
         async def process(buf: Buffer) -> None:
+            try:
+                await index(buf)
+            finally:
+                self.on_buffer()
+
+        async def index(buf: Buffer) -> None:
             stats["buffers"] += 1
             # Skip if EVERY span hash in the buffer is already ledgered.
             # A partially-ledgered buffer (overlap carry-forward + new content)
@@ -83,6 +93,7 @@ class IngestPipeline:
                     await self._process_one(buf, stats)
                 except (ExtractionError, LLMError, GraphStoreError) as e:
                     stats["failed"] += 1
+                    self.failures.append((buf, e))
                     self._log_failure(buf, e)
                     # Continue — one bad buffer must not abort the whole ingest.
 
@@ -114,6 +125,7 @@ class IngestPipeline:
 
         if not propositions:
             # No extractable content; still ledger so we don't reprocess.
+            stats["empty"] += 1
             self.graph.ingest_buffer(
                 IngestUnit(
                     doc_id=buf.doc_id,
@@ -180,6 +192,7 @@ class IngestPipeline:
                 entities=entities,
                 propositions=ingest_props,
                 text=buf.text,
+                buffer_hash=buf.hash,
             )
         )
         # Sections repeat entities and relations, and the graph stores each once.

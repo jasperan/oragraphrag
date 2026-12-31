@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import Iterable, Iterator
 from importlib.resources import files
+from typing import Any
 
 import oracledb
 from tenacity import (
@@ -197,6 +198,7 @@ class GraphStore:
                         "DROP TABLE Entity PURGE",
                         "DROP TABLE Ontology_Axis PURGE",
                         "DROP TABLE Ingest_Ledger PURGE",
+                        "DROP TABLE Ingest_Source PURGE",
                     ]
                     for stmt in drop_stmts:
                         try:
@@ -567,6 +569,14 @@ class GraphStore:
     def _ingest_buffer_once(self, unit: IngestUnit) -> IngestWriteStats:
         with self._conn() as c, c.cursor() as cur:
             try:
+                if unit.buffer_hash:
+                    # An overlap hash can bring back a buffer that is already stored.
+                    self._forget(
+                        cur,
+                        "SELECT id FROM Passage WHERE source_id = :sid AND buffer_hash = :h",
+                        sid=unit.source_id,
+                        h=unit.buffer_hash,
+                    )
                 entity_ids: dict[str, bytes] = {}
                 for entity in unit.entities:
                     entity_ids[entity.name] = self._upsert_entity(
@@ -581,9 +591,12 @@ class GraphStore:
                 if unit.text and unit.propositions:
                     out_id = cur.var(oracledb.DB_TYPE_RAW)
                     cur.execute(
-                        "INSERT INTO Passage (text, source_id) "
-                        "VALUES (:t, :sid) RETURNING id INTO :id",
+                        "INSERT INTO Passage (text, doc_id, buffer_hash, span_hashes, source_id) "
+                        "VALUES (:t, :d, :h, :spans, :sid) RETURNING id INTO :id",
                         t=unit.text,
+                        d=unit.doc_id,
+                        h=unit.buffer_hash,
+                        spans=json.dumps(unit.span_hashes),
                         sid=unit.source_id,
                         id=out_id,
                     )
@@ -854,38 +867,127 @@ class GraphStore:
         """
         with self._conn() as c, c.cursor() as cur:
             try:
-                cur.execute("SELECT id FROM Proposition WHERE source_id = :sid", sid=source_id)
-                gone = {bytes(r[0]).hex() for r in cur.fetchall()}
-                cur.execute("SELECT id, support_propositions FROM Rel")
-                for rel_id, raw in cur.fetchall():
-                    support = [str(p) for p in (self._read_json(raw) or [])]
-                    left = [p for p in support if p not in gone]
-                    if not left:
-                        cur.execute("DELETE FROM Rel WHERE id = :id", id=rel_id)
-                    elif len(left) != len(support):
-                        cur.execute(
-                            "UPDATE Rel SET support_propositions = :p WHERE id = :id",
-                            p=json.dumps(left),
-                            id=rel_id,
-                        )
-                cur.execute(
-                    "DELETE FROM Mentions WHERE proposition_id IN "
-                    "(SELECT id FROM Proposition WHERE source_id = :sid)",
-                    sid=source_id,
+                gone = self._forget_propositions(
+                    cur, "SELECT id FROM Proposition WHERE source_id = :sid", sid=source_id
                 )
-                cur.execute("DELETE FROM Proposition WHERE source_id = :sid", sid=source_id)
                 cur.execute("DELETE FROM Passage WHERE source_id = :sid", sid=source_id)
-                cur.execute(
-                    "DELETE FROM Entity e WHERE "
-                    "NOT EXISTS (SELECT 1 FROM Mentions m WHERE m.entity_id = e.id) AND "
-                    "NOT EXISTS (SELECT 1 FROM Rel r WHERE r.src_id = e.id OR r.dst_id = e.id)"
-                )
+                cur.execute("DELETE FROM Ingest_Source WHERE source_id = :sid", sid=source_id)
                 cur.execute("DELETE FROM Ingest_Ledger WHERE source_id = :sid", sid=source_id)
                 c.commit()
-                return len(gone)
+                return gone
             except oracledb.DatabaseError as e:
                 c.rollback()
                 raise GraphStoreError(f"failed to clear source {source_id}") from e
+
+    def prune_source(
+        self, source_id: str, *, keep: Iterable[str], unreadable: Iterable[str] = ()
+    ) -> int:
+        """Forget passages whose text is no longer in the folder. Returns how many.
+
+        `keep` holds the buffer hashes the folder has now. Documents in `unreadable` could
+        not be parsed this time, so what is stored about them stays.
+        """
+        keep, unreadable = set(keep), set(unreadable)
+        with self._conn() as c, c.cursor() as cur:
+            try:
+                cur.execute(
+                    "SELECT id, buffer_hash, doc_id FROM Passage WHERE source_id = :sid",
+                    sid=source_id,
+                )
+                stale = [
+                    row[0]
+                    for row in cur.fetchall()
+                    if row[1] not in keep and row[2] not in unreadable
+                ]
+                for passage_id in stale:
+                    self._forget(cur, "SELECT id FROM Passage WHERE id = :pid", pid=passage_id)
+                c.commit()
+                return len(stale)
+            except oracledb.DatabaseError as e:
+                c.rollback()
+                raise GraphStoreError(f"failed to remove old passages: {e}") from e
+
+    def _forget(self, cur, passages: str, **binds: Any) -> None:
+        """Delete the passages a query selects, their facts, and their ledger rows."""
+        cur.execute(
+            f"SELECT source_id, span_hashes FROM Passage WHERE id IN ({passages})", **binds
+        )
+        rows = cur.fetchall()
+        if not rows:
+            return
+        for source_id, raw in rows:
+            for span_hash in self._read_json(raw) or []:
+                cur.execute(
+                    "DELETE FROM Ingest_Ledger WHERE source_id = :sid AND span_hash = :h",
+                    sid=source_id,
+                    h=span_hash,
+                )
+        self._forget_propositions(
+            cur, f"SELECT id FROM Proposition WHERE passage_id IN ({passages})", **binds
+        )
+        cur.execute(f"DELETE FROM Passage WHERE id IN ({passages})", **binds)
+
+    def _forget_propositions(self, cur, propositions: str, **binds: Any) -> int:
+        """Delete the propositions a query selects and whatever only they supported."""
+        cur.execute(propositions, **binds)
+        gone = {bytes(r[0]).hex() for r in cur.fetchall()}
+        if not gone:
+            return 0
+        cur.execute("SELECT id, support_propositions FROM Rel")
+        for rel_id, raw in cur.fetchall():
+            support = [str(p) for p in (self._read_json(raw) or [])]
+            left = [p for p in support if p not in gone]
+            if not left:
+                cur.execute("DELETE FROM Rel WHERE id = :id", id=rel_id)
+            elif len(left) != len(support):
+                cur.execute(
+                    "UPDATE Rel SET support_propositions = :p WHERE id = :id",
+                    p=json.dumps(left),
+                    id=rel_id,
+                )
+        cur.execute(f"DELETE FROM Mentions WHERE proposition_id IN ({propositions})", **binds)
+        cur.execute(f"DELETE FROM Proposition WHERE id IN ({propositions})", **binds)
+        cur.execute(
+            "DELETE FROM Entity e WHERE "
+            "NOT EXISTS (SELECT 1 FROM Mentions m WHERE m.entity_id = e.id) AND "
+            "NOT EXISTS (SELECT 1 FROM Rel r WHERE r.src_id = e.id OR r.dst_id = e.id)"
+        )
+        return len(gone)
+
+    def record_source(self, source_id: str, folder: str) -> None:
+        """Remember which folder a source id stands for."""
+        with self._conn() as c, c.cursor() as cur:
+            cur.execute(
+                "MERGE INTO Ingest_Source d USING (SELECT :sid AS sid FROM dual) s "
+                "ON (d.source_id = s.sid) "
+                "WHEN MATCHED THEN UPDATE SET folder = :f, updated_at = SYSTIMESTAMP "
+                "WHEN NOT MATCHED THEN INSERT (source_id, folder) VALUES (s.sid, :f)",
+                sid=source_id,
+                f=folder,
+            )
+            c.commit()
+
+    def describe_sources(self) -> list[dict]:
+        """Every source with its folder, documents, facts and last run."""
+        with self._conn() as c, c.cursor() as cur:
+            cur.execute(
+                "SELECT p.source_id, MAX(s.folder), COUNT(DISTINCT p.source_doc), COUNT(*), "
+                "MAX(s.updated_at) FROM Proposition p "
+                "LEFT JOIN Ingest_Source s ON s.source_id = p.source_id "
+                "GROUP BY p.source_id ORDER BY 1"
+            )
+            keys = ("source_id", "folder", "documents", "facts", "updated_at")
+            return [dict(zip(keys, row, strict=True)) for row in cur.fetchall()]
+
+    def schema_state(self) -> str:
+        """`missing`, `partial` (an interrupted init-db) or `ready`."""
+        tables = {t.upper() for t in self.list_tables()}
+        if "ENTITY" not in tables:
+            return "missing"
+        # init_db writes the axis rows last.
+        if "ONTOLOGY_AXIS" not in tables or not self.axis_vectors():
+            return "partial"
+        return "ready"
 
     @staticmethod
     def _ledger_add(

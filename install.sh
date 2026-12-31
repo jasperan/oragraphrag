@@ -40,7 +40,7 @@ if [ ! -f .env ]; then
 fi
 
 if [ "$with_db" = 0 ]; then
-  say "done; set OGR__ORACLE__* in .env, then: uv run oragraphrag init-db"
+  say "done. Next: README, Your own Oracle database"
   exit 0
 fi
 
@@ -78,16 +78,16 @@ say "application user"
 uv run oragraphrag setup-db
 ./scripts/load-model.sh
 
-if uv run python -c '
-import sys
+state="$(uv run python -c '
 from oragraphrag.cli import _load_config
 from oragraphrag.graph import GraphStore
 s = GraphStore(_load_config(None)); s.connect()
-sys.exit(0 if "ENTITY" in s.list_tables() else 1)'; then
-  say "schema already there, left as it is"
-else
-  say "schema, indexes and property graph"
-  uv run oragraphrag init-db
-fi
+print(s.schema_state())')" || fail "could not read the schema"
+case "$state" in
+  ready) say "schema already there, left as it is" ;;
+  missing) say "schema, indexes and property graph"; uv run oragraphrag init-db ;;
+  *) say "an earlier setup was interrupted, creating the schema again"
+     uv run oragraphrag init-db --rebuild ;;
+esac
 
 say "ready. Try: uv run oragraphrag graphify benchmarks/corpora/oracle_docs"

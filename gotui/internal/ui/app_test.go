@@ -460,3 +460,30 @@ func TestInvocationLineIsDisplayed(t *testing.T) {
 		t.Fatalf("the invocation is not shown in:\n%s", view)
 	}
 }
+
+// Choosing a row must open that command. The menu once read the choice before it was made
+// and quit whatever was picked.
+func TestChoosingAMenuRowOpensThatCommand(t *testing.T) {
+	conn := ogr.Connection{DSN: "h:1/s", Username: "u", Password: "p"}
+	for down, verb := range map[int]string{0: "graphify", 2: "sources"} {
+		var m tea.Model = New(ogr.Runner{}, conn, true, "", false, "")
+		press := func(code rune) {
+			var cmd tea.Cmd
+			m, cmd = m.Update(tea.KeyPressMsg{Code: code})
+			for i := 0; cmd != nil && i < 5; i++ {
+				msg := cmd()
+				if _, quit := msg.(tea.QuitMsg); quit {
+					t.Fatalf("choosing %q quit the program", verb)
+				}
+				m, cmd = m.Update(msg)
+			}
+		}
+		for range down {
+			press(tea.KeyDown)
+		}
+		press(tea.KeyEnter)
+		if got := m.(Model); got.scr != screenCommand || got.verb != verb {
+			t.Fatalf("after choosing %q: screen %v, verb %q", verb, got.scr, got.verb)
+		}
+	}
+}

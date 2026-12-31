@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
@@ -91,8 +92,8 @@ class OciGrokBackend:
 
     Patterned after agent-harness's OCIGenAIProvider. Auth resolves in this
     order:
-      1. Instance-principal signer (works on OCI compute).
-      2. ~/.oci/config API-key profile (OCI_CONFIG_PROFILE env var).
+      1. The ~/.oci/config API-key profile (OCI_CONFIG_FILE, OCI_CONFIG_PROFILE).
+      2. Without that file, the instance principal of an OCI compute machine.
 
     Compartment id comes from OCI_COMPARTMENT_ID env or
     cfg.llm.oci_grok.compartment_ocid (env wins if set). Region comes from
@@ -134,28 +135,22 @@ class OciGrokBackend:
         env_compartment = os.environ.get("OCI_COMPARTMENT_ID")
         self._compartment_id = env_compartment or self.cfg.compartment_ocid or None
 
-        # Auth: instance principal first, then ~/.oci/config profile.
-        try:
-            signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
-            client = GenerativeAiInferenceClient(
-                config={},
-                signer=signer,
-                service_endpoint=endpoint,
-                retry_strategy=oci.retry.NoneRetryStrategy(),
-                timeout=(10.0, self._timeout_s),
-            )
-        except Exception:
+        # A config file is something the user wrote, so it wins over the machine's identity.
+        config_path = os.environ.get("OCI_CONFIG_FILE", "~/.oci/config")
+        options: dict[str, Any] = {
+            "service_endpoint": endpoint,
+            "retry_strategy": oci.retry.NoneRetryStrategy(),
+            "timeout": (10.0, self._timeout_s),
+        }
+        if Path(config_path).expanduser().is_file():
             profile = os.environ.get("OCI_CONFIG_PROFILE", "DEFAULT")
-            config_path = os.environ.get("OCI_CONFIG_FILE", "~/.oci/config")
             oci_config = oci.config.from_file(file_location=config_path, profile_name=profile)
             if not self._compartment_id:
                 self._compartment_id = oci_config.get("compartment-id") or oci_config.get("tenancy")
-            client = GenerativeAiInferenceClient(
-                config=oci_config,
-                service_endpoint=endpoint,
-                retry_strategy=oci.retry.NoneRetryStrategy(),
-                timeout=(10.0, self._timeout_s),
-            )
+            client = GenerativeAiInferenceClient(config=oci_config, **options)
+        else:
+            signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
+            client = GenerativeAiInferenceClient(config={}, signer=signer, **options)
 
         if not self._compartment_id:
             raise LLMError(

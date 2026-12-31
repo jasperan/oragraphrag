@@ -37,6 +37,7 @@ class IngestUnit:
     entities: tuple[IngestEntity, ...]
     propositions: tuple[IngestProposition, ...]
     text: str = ""
+    buffer_hash: str = ""
 
 
 @dataclass(frozen=True, slots=True)

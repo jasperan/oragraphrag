@@ -6,22 +6,32 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 
-class OciGrokConfig(BaseModel):
+class ConfigError(ValueError):
+    """The config file cannot be used as written."""
+
+
+class _Section(BaseModel):
+    """A misspelled setting is an error, not a silent default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class OciGrokConfig(_Section):
     compartment_ocid: str = ""
     model: str = "xai.grok-4.3"
     region: str = "us-chicago-1"
 
 
-class OllamaConfig(BaseModel):
+class OllamaConfig(_Section):
     base_url: str = "http://localhost:11434"
     model: str = "qwen3.5:35b-a3b"
 
 
-class LlmConfig(BaseModel):
+class LlmConfig(_Section):
     provider: Literal["oci_grok", "ollama"] = "oci_grok"
     oci_grok: OciGrokConfig = Field(default_factory=OciGrokConfig)
     ollama: OllamaConfig = Field(default_factory=OllamaConfig)
@@ -30,24 +40,24 @@ class LlmConfig(BaseModel):
     max_retries: int = 5
 
 
-class OracleEmbedConfig(BaseModel):
+class OracleEmbedConfig(_Section):
     model: str = "ALL_MINILM_L12_V2"
 
 
-class OllamaEmbedConfig(BaseModel):
+class OllamaEmbedConfig(_Section):
     """Ollama embedding-specific model, distinct from the chat model in LlmConfig."""
 
     model: str = "nomic-embed-text"
 
 
-class EmbeddingsConfig(BaseModel):
+class EmbeddingsConfig(_Section):
     provider: Literal["oracle", "ollama", "sentence_transformers"] = "oracle"
     oracle: OracleEmbedConfig = Field(default_factory=OracleEmbedConfig)
     ollama: OllamaEmbedConfig = Field(default_factory=OllamaEmbedConfig)
     dim: int = 384
 
 
-class OracleConfig(BaseModel):
+class OracleConfig(_Section):
     username: str = "ORAGRAPH"
     password: str = ""
     dsn: str = "localhost:1521/FREEPDB1"
@@ -58,17 +68,17 @@ class OracleConfig(BaseModel):
     pool_max: int = 8
 
 
-class AmplitudeConfig(BaseModel):
+class AmplitudeConfig(_Section):
     alpha: float = 8.0
     beta: float = 0.0
 
 
-class PageRankConfig(BaseModel):
+class PageRankConfig(_Section):
     damping: float = 0.85
     top_m_entities: int = 20
 
 
-class RetrievalConfig(BaseModel):
+class RetrievalConfig(_Section):
     seed_k_entities: int = 8
     seed_k_propositions: int = 16
     max_subgraph_edges: int = 2048
@@ -76,13 +86,13 @@ class RetrievalConfig(BaseModel):
     pagerank: PageRankConfig = Field(default_factory=PageRankConfig)
 
 
-class AnswerConfig(BaseModel):
+class AnswerConfig(_Section):
     token_budget: int = 4000
     # Source passages behind the best propositions, given to the LLM with them.
     max_passages: int = 5
 
 
-class IngestConfig(BaseModel):
+class IngestConfig(_Section):
     span_max_tokens: int = 1200
     section_overlap_tokens: int = 100
     extract_concurrency: int = 8
@@ -122,4 +132,7 @@ class Config(BaseSettings):
         """Load config from a YAML file. None-valued sections fall back to defaults."""
         data = yaml.safe_load(Path(path).read_text()) or {}
         data = {k: v for k, v in data.items() if v is not None}
+        unknown = sorted(set(data) - set(cls.model_fields))
+        if unknown:
+            raise ConfigError(f"unknown section in {path}: {', '.join(unknown)}")
         return cls(**data)

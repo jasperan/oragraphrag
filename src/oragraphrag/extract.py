@@ -93,6 +93,11 @@ def validate_payload(payload: Any) -> dict[str, Any]:
                     raise ExtractionError(
                         f"proposition[{i}].triples[{j}] missing key: {key}"
                     )
+            for key in ("subject", "predicate", "object"):
+                if not isinstance(t[key], str) or not t[key].strip():
+                    raise ExtractionError(
+                        f"proposition[{i}].triples[{j}].{key} must be non-empty string"
+                    )
             if t["ontology_axis"] not in ONTOLOGY_AXIS_NAMES:
                 raise ExtractionError(
                     f"proposition[{i}].triples[{j}] invalid axis: {t['ontology_axis']!r}"

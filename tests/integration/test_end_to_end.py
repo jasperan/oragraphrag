@@ -81,7 +81,7 @@ def test_graphify_runs_to_completion(env):
     # The pipeline must have processed every buffer (failed OR succeeded).
     assert stats["buffers"] >= 1
     succeeded = stats["buffers"] - stats.get("skipped", 0) - stats.get("failed", 0)
-    assert succeeded >= 0  # tautology, but confirms stats keys exist
+    assert succeeded > 0
 
 
 def test_query_returns_an_answer(env):

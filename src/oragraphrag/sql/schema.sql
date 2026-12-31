@@ -18,6 +18,9 @@ CREATE INDEX entity_source_ix ON Entity (source_id);
 CREATE TABLE Passage (
   id           RAW(16) DEFAULT SYS_GUID() PRIMARY KEY,
   text         CLOB NOT NULL,
+  doc_id       VARCHAR2(512 CHAR),
+  buffer_hash  VARCHAR2(64),
+  span_hashes  JSON,
   source_id    VARCHAR2(64) DEFAULT 'default' NOT NULL
 );
 CREATE INDEX passage_source_ix ON Passage (source_id);
@@ -66,6 +69,12 @@ CREATE TABLE Ontology_Axis (
   name           VARCHAR2(32) PRIMARY KEY,
   description    VARCHAR2(2048),
   axis_embedding VECTOR(:dim, FLOAT32)
+);
+
+CREATE TABLE Ingest_Source (
+  source_id    VARCHAR2(64) PRIMARY KEY,
+  folder       VARCHAR2(4000),
+  updated_at   TIMESTAMP DEFAULT SYSTIMESTAMP
 );
 
 CREATE TABLE Ingest_Ledger (

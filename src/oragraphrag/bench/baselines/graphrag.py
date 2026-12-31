@@ -10,11 +10,8 @@ return answers, the indexer must have already produced artifacts under
 
 This runner defers all graphrag imports (heavy: spacy, transformers,
 lancedb, etc.) until first call. It raises a clear ``FileNotFoundError``
-when artifacts are missing — telling bench operators exactly what to do —
-and otherwise loads them and dispatches to ``LocalSearch``. The full
-``LocalSearch`` wiring (LocalContextBuilder + model adapter) is documented
-in ``graphrag.py.disabled`` and must be uncommented once a corpus index
-exists.
+when artifacts are missing. The query side is not written yet, so with artifacts it
+raises ``NotImplementedError``.
 """
 
 from __future__ import annotations
@@ -45,14 +42,7 @@ async def run(question: str, cfg: Config) -> dict:
         raise FileNotFoundError(
             f"GraphRAG artifacts not found at {ARTIFACTS_ROOT}. "
             "Run `python -m graphrag.index --root benchmarks/configs/graphrag` once "
-            "to build them, then re-run the bench. The full LocalSearch wiring "
-            "(model adapter + LocalContextBuilder) is drafted in graphrag.py.disabled."
+            "to build them."
         )
 
-    # Artifacts present: full LocalSearch wiring lives in graphrag.py.disabled;
-    # uncomment and adapt it to your model adapter before enabling.
-    raise NotImplementedError(
-        "GraphRAG artifacts directory exists but LocalSearch wiring is staged in "
-        "graphrag.py.disabled. Port it into this module once your model adapter "
-        "and LocalContextBuilder are configured."
-    )
+    raise NotImplementedError("the GraphRAG baseline has no query side yet")

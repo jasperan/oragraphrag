@@ -338,4 +338,4 @@ func (c Bench) Args() []string {
 //
 // Keep this list in step with that registry: an unknown name reaches the
 // runner and fails there with a KeyError, which is a poor error to show a user.
-var SupportedSystems = []string{"oragraphrag", "naive_rag", "graphrag", "lightrag"}
+var SupportedSystems = []string{"oragraphrag", "oragraphrag_static", "naive_rag", "graphrag", "lightrag"}

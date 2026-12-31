@@ -118,7 +118,8 @@ def spreading_activation(
         share = 1.0 / len(seed_ids)
         return {s: share for s in seed_ids}
 
-    g = ig.Graph(n=len(node_ids), edges=pairs, directed=True)
+    # A fact is as relevant to its object as to its subject, so walk links both ways.
+    g = ig.Graph(n=len(node_ids), edges=pairs, directed=False)
     g.es["weight"] = weights
 
     seed_set = set(seed_ids)
@@ -134,6 +135,7 @@ def spreading_activation(
         reset=reset,
         weights="weight",
         damping=damping,
+        directed=False,
         implementation="prpack",
     )
     return {node_ids[i]: float(scores[i]) for i in range(len(node_ids))}
@@ -150,8 +152,9 @@ def assemble_propositions(
 
     Each edge in `edges` carries a `support_propositions` list (hex strings
     from Oracle's JSON column, or raw bytes if the caller pre-decoded).
-    A proposition's score is the MAX activation of either endpoint of any
-    supporting edge, multiplied by (0.5 + seed_sim).
+    A proposition's score is the MAX over its supporting edges of
+    activation of either endpoint * edge weight * (0.5 + seed_sim). The edge weight
+    carries the question's axis amplitude, so facts on the axis it asks about rank higher.
 
     Returns the top-M proposition IDs as bytes, sorted by score descending.
     Empty edges → []. Propositions appearing in multiple edges are deduped:
@@ -170,7 +173,7 @@ def assemble_propositions(
         for ph in e.get("support_propositions", []):
             pid = bytes.fromhex(ph) if isinstance(ph, str) else ph
             seed = seed_sims.get(pid, 0.0)
-            score = act * (0.5 + seed)
+            score = act * e.get("weight", 1.0) * (0.5 + seed)
             if score > prop_score.get(pid, 0.0):
                 prop_score[pid] = score
     return [
@@ -179,3 +182,12 @@ def assemble_propositions(
             :top_m
         ]
     ]
+
+
+def fuse_rankings(*rankings: list[bytes], top_m: int) -> list[bytes]:
+    """Reciprocal rank fusion: an id scores 1 / (60 + rank) in every ranking that has it."""
+    score: dict[bytes, float] = {}
+    for ranking in rankings:
+        for rank, item in enumerate(ranking, start=1):
+            score[item] = score.get(item, 0.0) + 1 / (60 + rank)
+    return sorted(score, key=lambda k: -score[k])[:top_m]

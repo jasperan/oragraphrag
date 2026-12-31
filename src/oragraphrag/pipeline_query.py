@@ -19,6 +19,7 @@ from oragraphrag.config import Config
 from oragraphrag.retrieve import (
     assemble_propositions,
     compute_amplitudes,
+    fuse_rankings,
     reweight_edges,
     spreading_activation,
 )
@@ -163,15 +164,11 @@ class QueryPipeline:
             seed_sims,
             top_m=self.cfg.retrieval.pagerank.top_m_entities,
         )
-        # Union with vector-seed propositions so direct vector matches always
-        # surface even when no graph activation reaches them. This rescues
-        # questions whose entity names were canonicalized to verbose strings
-        # by the extractor and therefore don't seed the graph walk.
-        for pid in seed_sims:
-            if pid not in picked:
-                picked.append(pid)
-        # Cap at a sensible limit so the answer prompt stays within budget.
-        picked = picked[: self.cfg.retrieval.pagerank.top_m_entities]
+        # Neither ranking is enough alone: the graph misses facts whose entities did not
+        # seed the walk, and vector search misses facts that only a link connects.
+        picked = fuse_rankings(
+            picked, list(seed_sims), top_m=self.cfg.retrieval.pagerank.top_m_entities
+        )
         props = (
             self.graph.fetch_propositions(picked, source_filter=self.source_filter)
             if picked

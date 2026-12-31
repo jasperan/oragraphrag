@@ -31,8 +31,7 @@ async def run(question: str, cfg: Config) -> dict:
         raise FileNotFoundError(
             f"LightRAG working dir not found at {WORKING_DIR}. Insert the corpus "
             "first via `await rag.ainsert(docs)` against the same Oracle 23ai slice "
-            "used by the rest of the bench. See lightrag.py.disabled for a wiring "
-            "template that binds LightRAG to our LLM and embedding backends."
+            "used by the rest of the bench."
         )
 
     rag = LightRAG(working_dir=str(WORKING_DIR))

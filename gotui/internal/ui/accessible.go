@@ -89,7 +89,7 @@ func RunAccessible(
 			probe := runner
 			probe.Timeout = ogr.SourcesTimeout
 			probe.Env = append(append([]string{}, probe.Env...), conn.Env()...)
-			if text, err := probe.Capture(osCtx(), ogr.NewSourcesCmd(conn.Config).Args()...); err == nil {
+			if text, err := probe.Capture(osCtx(), append(ogr.NewSourcesCmd(conn.Config).Args(), "--ids")...); err == nil {
 				sources = ogr.ParseSources(text)
 			}
 		}

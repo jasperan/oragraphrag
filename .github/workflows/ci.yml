@@ -14,3 +14,17 @@ jobs:
       - run: uv run --frozen ruff check src tests scripts
       # Offline suite only: pyproject deselects the oracle/llm tests, which rebuild the schema of a live Oracle.
       - run: uv run --frozen pytest
+
+  tui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gotui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: gotui/go.mod
+          cache-dependency-path: gotui/go.sum
+      - run: go vet ./...
+      - run: go test ./...

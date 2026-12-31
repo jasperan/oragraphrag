@@ -16,12 +16,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import typer
+from dotenv import dotenv_values
+from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
+from rich.progress import MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
-from oragraphrag.config import Config
+from oragraphrag.config import Config, ConfigError
 
 app = typer.Typer(
     help="Graph RAG inside one Oracle AI Database: vectors, graph and embeddings.",
@@ -58,8 +62,20 @@ def _reports_errors(fn: Callable[..., None]) -> Callable[..., None]:
 
         try:
             fn(*args, **kwargs)
-        except (GraphStoreError, LLMError) as e:
+        except (GraphStoreError, LLMError, ConfigError) as e:
             err_console.print(f"[red]error:[/red] {escape(str(e))}", soft_wrap=True)
+            raise typer.Exit(1) from e
+        except ValidationError as e:
+            for err in e.errors():
+                where = ".".join(str(x) for x in err["loc"])
+                err_console.print(
+                    f"[red]config error:[/red] {escape(where)}: {escape(err['msg'])}",
+                    soft_wrap=True,
+                )
+            raise typer.Exit(1) from e
+        except (httpx.HTTPError, FileNotFoundError, NotImplementedError, ImportError) as e:
+            message = str(e) or type(e).__name__
+            err_console.print(f"[red]error:[/red] {escape(message)}", soft_wrap=True)
             raise typer.Exit(1) from e
         except DatabaseError as e:
             hint = " Has `oragraphrag init-db` been run?" if "ORA-00942" in str(e) else ""
@@ -73,7 +89,7 @@ def _load_config(path: Path | None) -> Config:
     """Load Config from explicit path, then ./config.yaml, then defaults."""
     if path is not None:
         if not path.exists():
-            console.print(f"[red]config file not found: {path}[/red]")
+            err_console.print(f"[red]config file not found: {path}[/red]")
             raise typer.Exit(1)
         return Config.from_yaml(path)
     default = Path("config.yaml")
@@ -103,14 +119,16 @@ def setup_db_cmd(
 ) -> None:
     """Create the application user in a new database.
 
-    Reads the administrator password from the ORACLE_ADMIN_PASSWORD environment variable and
+    Reads the administrator password from ORACLE_ADMIN_PASSWORD (exported or in .env) and
     the application user and password from the config. Safe to run again.
     """
     from oragraphrag.graph import GraphStore, GraphStoreError
 
-    admin_password = os.environ.get("ORACLE_ADMIN_PASSWORD", "")
+    admin_password = os.environ.get("ORACLE_ADMIN_PASSWORD") or dotenv_values(".env").get(
+        "ORACLE_ADMIN_PASSWORD"
+    )
     if not admin_password:
-        raise GraphStoreError("ORACLE_ADMIN_PASSWORD is not set")
+        raise GraphStoreError("ORACLE_ADMIN_PASSWORD is not set (exported or in .env)")
     cfg = _load_config(config)
     store = GraphStore(cfg)
     created = store.provision_user(admin_password, admin_user=admin_user)
@@ -179,10 +197,10 @@ def graphify_cmd(
         False, "--reextract", help="Remove what this folder contributed, then ingest it again."
     ),
 ) -> None:
-    """Walk a folder and ingest into the property graph."""
+    """Index a folder: new sections are added, changed and deleted ones are replaced."""
     from oragraphrag.embed import Embedder
     from oragraphrag.extract import Extractor
-    from oragraphrag.graph import GraphStore
+    from oragraphrag.graph import GraphStore, GraphStoreError
     from oragraphrag.ingest import buffer_spans, walk_folder
     from oragraphrag.llm import LLM
     from oragraphrag.memory import MemoryLayer, source_id_for_folder
@@ -193,19 +211,31 @@ def graphify_cmd(
     store = GraphStore(cfg)
     store.connect()
     try:
-        if reextract:
-            store.clear_source(source_id)
-
         from oragraphrag.embed_backends import build_embed_backend
 
         emb = Embedder(cfg, backend=build_embed_backend(cfg, store))
-        spans = walk_folder(folder)
+        unreadable: dict[str, Exception] = {}
+        spans = walk_folder(folder, on_error=unreadable.__setitem__)
         bufs = list(
             buffer_spans(
                 spans,
                 max_tokens=cfg.ingest.span_max_tokens,
                 overlap_tokens=cfg.ingest.section_overlap_tokens,
             )
+        )
+
+        for name, reason in unreadable.items():
+            err_console.print(
+                f"[yellow]skipped {escape(name)}: {escape(str(reason))}[/yellow]", soft_wrap=True
+            )
+        if not bufs:
+            raise GraphStoreError(f"no text found in .md, .txt or .pdf files under {folder}")
+
+        if reextract:
+            store.clear_source(source_id)
+        store.record_source(source_id, str(folder.resolve()))
+        removed = store.prune_source(
+            source_id, keep=[b.hash for b in bufs], unreadable=unreadable
         )
 
         if importlib.util.find_spec("oracleagentmemory") is not None:
@@ -217,21 +247,41 @@ def graphify_cmd(
                     f"[yellow]oracleagentmemory: source not registered: {mem_err}[/yellow]"
                 )
 
-        async def _run_ingest() -> dict:
-            async with LLM(cfg) as llm:
-                extractor = Extractor(llm)
-                pipeline = IngestPipeline(
-                    cfg=cfg,
-                    graph=store,
-                    embedder=emb,
-                    extractor=extractor,
-                    source_id=source_id,
-                )
-                return await pipeline.run(bufs)
+        async def _run_ingest() -> tuple[dict, list]:
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("reading sections"),
+                MofNCompleteColumn(),
+                console=err_console,
+                transient=True,
+            ) as progress:
+                task = progress.add_task("", total=len(bufs))
+                async with LLM(cfg) as llm:
+                    pipeline = IngestPipeline(
+                        cfg=cfg,
+                        graph=store,
+                        embedder=emb,
+                        extractor=Extractor(llm),
+                        source_id=source_id,
+                        on_buffer=lambda: progress.advance(task),
+                    )
+                    return await pipeline.run(bufs), pipeline.failures
 
-        stats = asyncio.run(_run_ingest())
-        stats["source_id"] = source_id
+        stats, failures = asyncio.run(_run_ingest())
+        stats = {**stats, "removed": removed, "source_id": source_id}
         console.print_json(json.dumps(stats))
+        if stats["empty"]:
+            err_console.print(
+                f"[yellow]{stats['empty']} sections gave no facts. "
+                "--reextract tries the whole folder again.[/yellow]",
+                soft_wrap=True,
+            )
+        if failures:
+            buf, reason = failures[0]
+            raise GraphStoreError(
+                f"{len(failures)} of {stats['buffers']} sections failed; run the command again "
+                f"to retry them. First: {buf.doc_id}: {reason} (all: logs/extract-failures.jsonl)"
+            )
     finally:
         store.close()
 
@@ -260,6 +310,8 @@ def query_cmd(
     as_json: bool = typer.Option(False, "--json", help="Print the full result as JSON."),
 ) -> None:
     """Answer a question from the indexed corpus."""
+    if not question.strip():
+        raise typer.BadParameter("the question is empty")
     cfg = _load_config(config)
     source_filter = _resolve_source(source)
 
@@ -335,6 +387,16 @@ def _print_explanation(result: Any) -> None:
             )
         console.print()
         console.print(edges)
+    if result.evidence:
+        facts = Table(title="Evidence, best first", title_justify="left", box=None)
+        facts.add_column("")
+        facts.add_column("fact", overflow="fold")
+        facts.add_column("source", overflow="fold")
+        for n, p in enumerate(result.evidence[:8], start=1):
+            source = f"{p['source_doc']}#{(p['source_span'] or '').split(' / ')[-1]}"
+            facts.add_row(f"P{n}", escape(p["text"]), escape(source))
+        console.print()
+        console.print(facts)
     console.print()
 
 
@@ -342,20 +404,30 @@ def _print_explanation(result: Any) -> None:
 @_reports_errors
 def sources_cmd(
     config: Path = typer.Option(None, "--config", "-c", help="Path to config.yaml."),  # noqa: B008
+    ids_only: bool = typer.Option(False, "--ids", help="Print only the source ids."),
 ) -> None:
-    """List the distinct source_ids currently in the property graph."""
+    """List the indexed folders."""
     from oragraphrag.graph import GraphStore
 
     cfg = _load_config(config)
     store = GraphStore(cfg)
     store.connect()
     try:
-        ids = store.list_sources()
-        if not ids:
+        if ids_only:
+            for sid in store.list_sources():
+                typer.echo(sid)
+            return
+        rows = store.describe_sources()
+        if not rows:
             console.print("[dim](no sources)[/dim]")
             return
-        for sid in ids:
-            console.print(sid)
+        # One line per source, id first and never wrapped, so scripts can read it.
+        for row in rows:
+            when = f"{row['updated_at']:%Y-%m-%d %H:%M}" if row["updated_at"] else "?"
+            typer.echo(
+                f"{row['source_id']}  {row['documents']:>4} documents  {row['facts']:>6} facts  "
+                f"{when}  {row['folder'] or '?'}"
+            )
     finally:
         store.close()
 
@@ -381,7 +453,7 @@ def export_cmd(
 ) -> None:
     """Export the accumulated graph as a JSONL fine-tuning corpus."""
     if format != "finetune":
-        console.print(f"[red]unsupported format: {format!r}[/red]")
+        err_console.print(f"[red]unsupported format: {format!r}[/red]")
         raise typer.Exit(2)
 
     from oragraphrag.export import export_finetune
@@ -407,7 +479,7 @@ def bench_cmd(
         "oragraphrag", "--systems", help="Comma-separated baseline names."
     ),
     limit: int | None = typer.Option(
-        None, "--limit", help="Cap the number of questions for smoke runs."
+        None, "--limit", min=1, help="Cap the number of questions for smoke runs."
     ),
     concurrency: int = typer.Option(
         1, "--concurrency", min=1, help="Questions in flight. Above 1, latency includes queueing."
@@ -424,10 +496,10 @@ def bench_cmd(
 
     unknown = sorted(set(systems_list) - set(REGISTRY))
     if unknown:
-        console.print(f"[red]unknown system {unknown}; choose from {sorted(REGISTRY)}[/red]")
+        err_console.print(f"[red]unknown system {unknown}; choose from {sorted(REGISTRY)}[/red]")
         raise typer.Exit(2)
     if not Path(suite).exists():
-        console.print(f"[red]bench suite not found: {suite}[/red]")
+        err_console.print(f"[red]bench suite not found: {suite}[/red]")
         raise typer.Exit(1)
     result = asyncio.run(
         run_suite(

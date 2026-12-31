@@ -66,6 +66,7 @@ type Model struct {
 	// form is the active form; exactly one screen owns it at a time.
 	form        *huh.Form
 	verb        string
+	chosen      *string // where the open menu writes the selected verb
 	pendingVerb string
 	answers     *commandAnswers
 	connAnswers *connectionAnswers
@@ -115,7 +116,7 @@ func New(runner ogr.Runner, conn ogr.Connection, connOK bool, storePath string, 
 	} else {
 		f, chosen := newCommandMenu()
 		m.applySize(f)
-		m.form, m.pendingVerb, m.scr = f, *chosen, screenMenu
+		m.form, m.chosen, m.scr = f, chosen, screenMenu
 	}
 	return m
 }
@@ -127,7 +128,6 @@ func (m Model) Init() tea.Cmd {
 	return m.form.Init()
 }
 
-// startMenu opens the command dashboard.
 // WithCommandForm opens one command's form directly, skipping the dashboard.
 //
 // It is the interactive counterpart of --command: the same verb, but with the
@@ -156,11 +156,12 @@ func (m Model) WithCommandForm(verb string) Model {
 	return m
 }
 
+// startMenu opens the command dashboard.
 func (m *Model) startMenu() tea.Cmd {
 	f, chosen := newCommandMenu()
 	m.applySize(f)
 	m.form = f
-	m.pendingVerb = *chosen
+	m.chosen = chosen
 	m.scr = screenMenu
 	return f.Init()
 }
@@ -294,7 +295,8 @@ func (m Model) finishForm() (tea.Model, tea.Cmd) {
 		return m, m.startMenu()
 
 	case screenMenu:
-		verb := m.pendingVerb
+		verb := *m.chosen
+		m.pendingVerb = verb
 		m.form = nil
 		if verb == "" {
 			m.quitting = true
@@ -329,7 +331,7 @@ func (m Model) finishForm() (tea.Model, tea.Cmd) {
 func (m *Model) loadSources(verb string) tea.Cmd {
 	runner := m.runner
 	runner.Timeout = ogr.SourcesTimeout
-	args := ogr.NewSourcesCmd(m.conn.Config).Args()
+	args := append(ogr.NewSourcesCmd(m.conn.Config).Args(), "--ids")
 	return func() tea.Msg {
 		out, err := runner.Capture(context.Background(), args...)
 		if err != nil {

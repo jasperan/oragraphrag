@@ -14,6 +14,8 @@ from typing import Any
 
 from jinja2 import Template
 
+from oragraphrag.llm import LLMError
+
 _JUDGE_TMPL = Template(
     files("oragraphrag.prompts").joinpath("judge.j2").read_text()
 )
@@ -35,7 +37,7 @@ async def judge_call(question: str, gold: str, predicted: str, llm: Any) -> int:
             score = int(token)
             if 0 <= score <= 4:
                 return score
-    return 0
+    raise LLMError(f"the judge gave no score from 0 to 4: {text[:80]!r}")
 
 
 def score_correctness(*, question: str, gold: str, predicted: str, llm: Any) -> int:

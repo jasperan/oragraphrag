@@ -282,5 +282,12 @@ func resolveConnection(o options) (conn ogr.Connection, ok bool, storePath strin
 		return stored, true, storePath, true, ogr.PermWarning(path)
 	}
 
+	// Nothing saved: use the .env that install.sh wrote, if this is a clone.
+	if conn, file, ok := ogr.FromInstall("."); ok {
+		if o.config != "" {
+			conn.Config = o.config
+		}
+		return conn, true, storePath, false, "using " + file
+	}
 	return ogr.Connection{Config: o.config}, false, storePath, false, ""
 }

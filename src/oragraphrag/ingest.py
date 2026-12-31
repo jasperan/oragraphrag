@@ -11,7 +11,7 @@ import hashlib
 import io
 import os
 import stat
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -66,6 +66,11 @@ class Buffer:
     span_hashes: list[str] = field(default_factory=list)
 
     @property
+    def hash(self) -> str:
+        """Identifies this exact piece of this document."""
+        return Span(self.doc_id, self.section_path, self.text).hash
+
+    @property
     def approx_tokens(self) -> int:
         if not self.text:
             return 0
@@ -75,12 +80,15 @@ class Buffer:
 _SUPPORTED_EXTS = {".md", ".markdown", ".txt", ".pdf"}
 
 
-def walk_folder(root: Path | str) -> Iterator[Span]:
+def walk_folder(
+    root: Path | str, *, on_error: Callable[[str, Exception], None] | None = None
+) -> Iterator[Span]:
     """Recurse `root`, yielding Spans for every supported file type.
 
     Unsupported extensions are silently skipped. Files are sorted for
     deterministic ordering so the ingest ledger's span hashes are stable
-    across runs.
+    across runs. A file that cannot be parsed is reported to `on_error` and skipped;
+    without `on_error` the exception is raised.
     """
     root_path = Path(root)
     for p in sorted(root_path.rglob("*")):
@@ -102,7 +110,14 @@ def walk_folder(root: Path | str) -> Iterator[Span]:
             if text:
                 yield Span(doc_id=rel, section_path="", text=text)
         elif suffix == ".pdf":
-            yield from _parse_pdf(data, rel)
+            try:
+                pages = list(_parse_pdf(data, rel))
+            except Exception as e:  # pypdf raises many types on damaged files
+                if on_error is None:
+                    raise
+                on_error(rel, e)
+                continue
+            yield from pages
 
 
 def _read_regular_file(root: Path, rel: str) -> bytes:
