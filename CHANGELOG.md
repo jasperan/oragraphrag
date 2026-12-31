@@ -36,6 +36,7 @@ Data indexed with 0.1 has to be indexed again: run `./install.sh`, then `graphif
 - Evidence reached the LLM in database order instead of rank order.
 - Choosing a command in the terminal UI menu quit the program.
 - `install.sh` called a half-created schema ready.
+- `export` gave many facts the same prompt; prompts now name the subject.
 - One damaged PDF stopped the whole folder.
 - `graphify` counted an entity once per section instead of once.
 - The 0.1 benchmark compared answer length with prompt length and gave full citation

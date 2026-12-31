@@ -82,3 +82,22 @@ def test_edited_and_deleted_documents_leave_no_facts_behind():
         assert len(store.propositions_in_source("src_a")) == 2
     finally:
         store.close()
+
+
+@pytest.mark.oracle
+@pytest.mark.parametrize(
+    "drop", ["PROPERTY GRAPH oragraph", "TABLE Mentions PURGE", "TABLE Entity CASCADE CONSTRAINTS"]
+)
+def test_an_interrupted_rebuild_is_not_reported_as_ready_or_missing(drop):
+    store = GraphStore(live.config())
+    store.connect()
+    try:
+        axes = {"causal": [1.0] + [0.0] * (live.DIM - 1)}
+        store.init_db(rebuild=True, axis_vectors=axes)
+        with store._conn() as c, c.cursor() as cur:
+            cur.execute(f"DROP {drop}")
+        assert store.schema_state() == "partial"
+        store.init_db(rebuild=True, axis_vectors=axes)
+        assert store.schema_state() == "ready"
+    finally:
+        store.close()

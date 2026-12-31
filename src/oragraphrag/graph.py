@@ -979,13 +979,22 @@ class GraphStore:
             keys = ("source_id", "folder", "documents", "facts", "updated_at")
             return [dict(zip(keys, row, strict=True)) for row in cur.fetchall()]
 
+    def _has_graph(self) -> bool:
+        with self._conn() as c, c.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM user_property_graphs WHERE graph_name = 'ORAGRAPH'")
+            return cur.fetchone()[0] > 0
+
     def schema_state(self) -> str:
         """`missing`, `partial` (an interrupted init-db) or `ready`."""
-        tables = {t.upper() for t in self.list_tables()}
-        if "ENTITY" not in tables:
+        ours = {
+            "ENTITY", "PASSAGE", "PROPOSITION", "REL", "MENTIONS",
+            "ONTOLOGY_AXIS", "INGEST_SOURCE", "INGEST_LEDGER",
+        }
+        found = ours & {t.upper() for t in self.list_tables()}
+        if not found:
             return "missing"
-        # init_db writes the axis rows last.
-        if "ONTOLOGY_AXIS" not in tables or not self.axis_vectors():
+        # init_db writes the axis rows last, and a rebuild drops the graph before any table.
+        if found != ours or not self._has_graph() or not self.axis_vectors():
             return "partial"
         return "ready"
 
@@ -1019,8 +1028,8 @@ class GraphStore:
         """Yield (prop_row, edge_rows) per Proposition.
 
         Each ``prop_row`` has id (bytes), text, source_doc, source_span,
-        source_id. Each entry in ``edge_rows`` has predicate, ontology_axis,
-        base_weight.
+        source_id. Each entry in ``edge_rows`` has subject, predicate,
+        ontology_axis, base_weight.
 
         The edge match looks up every REL whose ``support_propositions``
         JSON array contains this proposition's hex id. We use a single
@@ -1059,8 +1068,8 @@ class GraphStore:
             # For a graphified corpus this is bounded by total edges, which
             # is small relative to the dump cost itself.
             cur.execute(
-                "SELECT predicate, ontology_axis, base_weight, support_propositions "
-                "FROM Rel"
+                "SELECT r.predicate, r.ontology_axis, r.base_weight, r.support_propositions, "
+                "e.name FROM Rel r JOIN Entity e ON e.id = r.src_id"
             )
             edges_by_prop: dict[str, list[dict]] = {}
             for e in cur:
@@ -1069,6 +1078,7 @@ class GraphStore:
                     "predicate": e[0],
                     "ontology_axis": e[1],
                     "base_weight": float(e[2]),
+                    "subject": e[4],
                 }
                 for hex_id in props:
                     edges_by_prop.setdefault(str(hex_id), []).append(edge)

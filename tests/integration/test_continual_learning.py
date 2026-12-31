@@ -80,7 +80,7 @@ def test_continual_learning_two_corpora(env):
     )
     assert rc == 0, f"global query: {err}"
     out_lower = out.lower()
-    assert "hnsw" in out_lower or "don't have information" in out_lower
+    assert "hnsw" in out_lower and "don't have information" not in out_lower
 
     # Scoped query — must work for corpus B's exclusive content.
     rc, out, err = _run_cli(
@@ -97,9 +97,8 @@ def test_continual_learning_two_corpora(env):
     )
     assert rc == 0, f"scoped B query: {err}"
     out_lower = out.lower()
-    assert any(
-        t in out_lower for t in ("graph", "rag", "reweight", "don't have information")
-    )
+    assert any(t in out_lower for t in ("graph", "rag", "reweight"))
+    assert "don't have information" not in out_lower
 
     # Scoped query to corpus A — must not crash even with --source scoping.
     rc, _out, err = _run_cli(

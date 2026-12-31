@@ -98,12 +98,9 @@ def test_query_returns_an_answer(env):
         timeout=120,
     )
     assert rc == 0, f"query failed:\nstdout: {out}\nstderr: {err}"
-    # Either grounded answer OR no-info — both prove the pipeline composed.
     out_lower = out.lower()
-    assert (
-        "don't have information" in out_lower
-        or any(token in out_lower for token in ("hnsw", "vector", "index"))
-    ), f"query produced neither grounded answer nor no-info: {out!r}"
+    assert "don't have information" not in out_lower, out
+    assert any(token in out_lower for token in ("hnsw", "vector", "index")), out
 
 
 def test_query_returns_no_info_for_off_corpus_question(env):

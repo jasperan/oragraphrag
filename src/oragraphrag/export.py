@@ -27,20 +27,20 @@ def build_training_example(
     axes = sorted({e["ontology_axis"] for e in edge_rows if e.get("ontology_axis")})
     predicates = sorted({e["predicate"] for e in edge_rows if e.get("predicate")})
 
-    # Question synthesis: prefer the first edge's predicate for a concrete
+    # Question synthesis: prefer the first edge's subject and predicate for a concrete
     # noun-anchored prompt; otherwise fall back to a generic "state the
     # fact" framing.
-    predicate = None
+    predicate = subject = None
     for e in edge_rows:
         if e.get("predicate"):
-            predicate = e["predicate"]
+            predicate, subject = e["predicate"], e.get("subject")
             break
 
     text = prop_row.get("text", "") or ""
     if predicate:
         prompt = (
             "Answer from the indexed documents: "
-            f"What does the corpus say about {predicate}?"
+            f"What do they say about {f'{subject} {predicate}' if subject else predicate}?"
         )
     else:
         snippet = text[:60].rstrip(".") + ("..." if len(text) > 60 else "")

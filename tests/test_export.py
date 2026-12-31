@@ -141,3 +141,12 @@ def test_export_finetune_writes_jsonl_via_fake_store(tmp_path):
     assert rec0["axes"] == ["taxonomic"]
     rec1 = _json.loads(lines[1])
     assert rec1["axes"] == []
+
+
+def test_prompt_names_the_subject_so_facts_with_one_predicate_stay_apart():
+    prop = {"id": "a", "text": "t", "source_doc": "d", "source_span": "s", "source_id": "x"}
+    prompts = {
+        build_training_example(prop, [{"subject": s, "predicate": "is_a"}])["prompt"]
+        for s in ("HNSW", "IVF")
+    }
+    assert len(prompts) == 2
