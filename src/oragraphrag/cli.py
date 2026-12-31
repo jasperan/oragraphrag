@@ -52,13 +52,17 @@ def _reports_errors(fn: Callable[..., None]) -> Callable[..., None]:
 
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> None:
-        from oragraphrag.graph import GraphStoreError
+        from oragraphrag.graph import DatabaseError, GraphStoreError
         from oragraphrag.llm import LLMError
 
         try:
             fn(*args, **kwargs)
         except (GraphStoreError, LLMError) as e:
             err_console.print(f"[red]error:[/red] {escape(str(e))}", soft_wrap=True)
+            raise typer.Exit(1) from e
+        except DatabaseError as e:
+            hint = " Has `oragraphrag init-db` been run?" if "ORA-00942" in str(e) else ""
+            err_console.print(f"[red]database error:[/red] {escape(str(e))}{hint}", soft_wrap=True)
             raise typer.Exit(1) from e
 
     return wrapper
@@ -135,7 +139,7 @@ def init_db_cmd(
     config: Path = typer.Option(None, "--config", "-c", help="Path to config.yaml."),  # noqa: B008
     rebuild: bool = typer.Option(False, "--rebuild", help="Drop and recreate schema."),
 ) -> None:
-    """Create tables, HNSW indexes, the property graph, and ontology axis rows."""
+    """Create tables, vector indexes, the property graph, and ontology axis rows."""
     from oragraphrag.embed import Embedder, build_axis_vectors
     from oragraphrag.graph import GraphStore
 

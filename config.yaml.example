@@ -22,6 +22,7 @@ embeddings:
 oracle:
   username: ORAGRAPH
   # password and dsn: see .env (OGR__ORACLE__PASSWORD, OGR__ORACLE__DSN)
+  vector_index: ivf           # hnsw needs vector memory; the free container often lacks it
   pool_min: 1
   pool_max: 8
 

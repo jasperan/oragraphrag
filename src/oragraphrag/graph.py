@@ -51,6 +51,11 @@ def sql_identifier(name: str) -> str:
     return name
 
 
+DatabaseError = oracledb.DatabaseError
+
+_VECTOR_ORGANIZATION = {"ivf": "NEIGHBOR PARTITIONS", "hnsw": "INMEMORY NEIGHBOR GRAPH"}
+
+
 class GraphStoreError(RuntimeError):
     """Store-level error raised when a graph write unit cannot be completed."""
 
@@ -114,8 +119,10 @@ class GraphStore:
             ):
                 cur.execute("SELECT 1 FROM all_users WHERE username = :u", u=user)
                 created = cur.fetchone() is None
-                verb = "CREATE" if created else "ALTER"
-                cur.execute(f'{verb} USER {user} IDENTIFIED BY "{password}"')
+                # Resetting a password to its current value is an error (ORA-28007).
+                if created or not self._can_log_in():
+                    verb = "CREATE" if created else "ALTER"
+                    cur.execute(f'{verb} USER {user} IDENTIFIED BY "{password}"')
                 cur.execute(f"GRANT {', '.join(_APP_USER_GRANTS)} TO {user}")
                 cur.execute(
                     "SELECT property_value FROM database_properties "
@@ -126,6 +133,14 @@ class GraphStore:
                 return created
         except oracledb.Error as e:
             raise GraphStoreError(f"could not provision {user}: {e}") from e
+
+    def _can_log_in(self) -> bool:
+        ora = self.cfg.oracle
+        try:
+            oracledb.connect(user=ora.username, password=ora.password, dsn=ora.dsn).close()
+        except oracledb.DatabaseError:
+            return False
+        return True
 
     def embedding_models(self) -> list[str]:
         """Names of the ONNX embedding models this user can call."""
@@ -154,14 +169,16 @@ class GraphStore:
             .joinpath("schema.sql")
             .read_text()
             .replace(":dim", str(dim))
+            .replace(":vector_organization", _VECTOR_ORGANIZATION[self.cfg.oracle.vector_index])
         )
         with self._conn() as c, c.cursor() as cur:
             try:
                 if rebuild:
-                    # Indexes are dropped explicitly ahead of their tables so a
-                    # stale VECTOR$..._HNSW_IX$ artifact from a half-finished
-                    # previous run cannot block the rebuild.
+                    # Vector indexes go first, so artifacts of a half-finished run
+                    # cannot block the rebuild. The _hnsw_ names are from 0.1.
                     drop_stmts = [
+                        "DROP INDEX entity_emb_ix",
+                        "DROP INDEX prop_emb_ix",
                         "DROP INDEX entity_emb_hnsw_ix",
                         "DROP INDEX prop_emb_hnsw_ix",
                         "DROP INDEX entity_name_uq",
@@ -193,6 +210,14 @@ class GraphStore:
                         v=_vec(vec),
                     )
                 c.commit()
+            except oracledb.DatabaseError as e:
+                c.rollback()
+                code = getattr(e.args[0], "code", None) if e.args else None
+                if code == 955 and not rebuild:
+                    raise GraphStoreError(
+                        "the schema already exists; `init-db --rebuild` deletes it and starts over"
+                    ) from e
+                raise GraphStoreError(f"could not create the schema: {e}") from e
             except Exception:
                 c.rollback()
                 raise

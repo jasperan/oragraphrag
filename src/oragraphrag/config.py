@@ -51,6 +51,9 @@ class OracleConfig(BaseModel):
     username: str = "ORAGRAPH"
     password: str = ""
     dsn: str = "localhost:1521/myatp"
+    # ivf keeps the index on disk and always fits. hnsw needs vector memory: the free
+    # Autonomous Database container often cannot grant it (ORA-04033).
+    vector_index: Literal["ivf", "hnsw"] = "ivf"
     pool_min: int = 1
     pool_max: int = 8
 

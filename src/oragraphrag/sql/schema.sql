@@ -67,12 +67,12 @@ CREATE TABLE Ingest_Ledger (
   CONSTRAINT ingest_ledger_pk PRIMARY KEY (source_id, span_hash)
 );
 
-CREATE VECTOR INDEX entity_emb_hnsw_ix ON Entity (embedding)
-  ORGANIZATION INMEMORY NEIGHBOR GRAPH
+CREATE VECTOR INDEX entity_emb_ix ON Entity (embedding)
+  ORGANIZATION :vector_organization
   DISTANCE COSINE WITH TARGET ACCURACY 95;
 
-CREATE VECTOR INDEX prop_emb_hnsw_ix ON Proposition (embedding)
-  ORGANIZATION INMEMORY NEIGHBOR GRAPH
+CREATE VECTOR INDEX prop_emb_ix ON Proposition (embedding)
+  ORGANIZATION :vector_organization
   DISTANCE COSINE WITH TARGET ACCURACY 95;
 
 CREATE PROPERTY GRAPH oragraph
