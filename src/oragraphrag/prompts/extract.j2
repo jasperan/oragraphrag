@@ -1,5 +1,5 @@
 You extract structured knowledge from a passage. Read carefully and produce
-atomic propositions, each with one or more (subject, predicate, object) triples.
+atomic propositions, each with zero or more (subject, predicate, object) triples.
 Each triple is tagged with exactly one ontology axis from the list below.
 
 The axis tagging is the most important part. Use it consistently per these
@@ -64,6 +64,8 @@ Rules:
 - Each proposition is a single atomic claim, restated in one sentence.
 - Use short canonical surface forms for entities (lowercase, no extra qualifiers).
 - "confidence" is a float in [0.0, 1.0].
+- Keep every fact, including values, commands and conditions. When a fact fits none of the
+  five axes, return it with "triples": [] instead of leaving it out or forcing an axis.
 - If the passage contains nothing extractable, return {"propositions": []}.
 - Do not include explanatory prose outside the JSON.
 
