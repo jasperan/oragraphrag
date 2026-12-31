@@ -1,17 +1,19 @@
-"""Naive RAG baseline: fixed-chunk vector retrieval + same-LLM answer.
+"""Vector-only baseline: the nearest propositions, no graph.
 
-Uses the same Oracle 23ai vector store and the same LLM adapter so the
-comparison isolates retrieval quality, not LLM identity. Chunks are the
-existing Proposition rows — naive RAG operates on
-proposition-level retrieval without the graph walk.
+Same store, same number of propositions, same prompt and same LLM as OraGraphRAG, so the
+only difference left is how the evidence was chosen.
 """
 
 from __future__ import annotations
+
+import time
 
 from oragraphrag.config import Config
 
 
 async def run(question: str, cfg: Config) -> dict:
+    from oragraphrag.answer import Answerer
+    from oragraphrag.bench.record import result_record
     from oragraphrag.embed import Embedder
     from oragraphrag.embed_backends import build_embed_backend
     from oragraphrag.graph import GraphStore
@@ -21,32 +23,16 @@ async def run(question: str, cfg: Config) -> dict:
     store.connect()
     try:
         emb = Embedder(cfg, backend=build_embed_backend(cfg, store))
-        q_vec = (await emb.embed([question]))[0]
-        seeds = store.vector_search_propositions(query_vec=q_vec.tolist(), k=10)
-        ids = [s["id"] for s in seeds]
-        fetched = store.fetch_propositions(ids)
-        context = "\n".join(
-            f"- {p['text']} (src={p['source_doc']}#{p['source_span']})"
-            for p in fetched
-        )
-        prompt = (
-            "Answer the question STRICTLY from the context below. Cite sources "
-            "as source_doc#source_span in your answer. If the context does not "
-            "contain enough information, say so explicitly.\n\n"
-            f"CONTEXT:\n{context}\n\n"
-            f"QUESTION: {question}\n\n"
-            "Answer:"
-        )
         async with LLM(cfg) as llm:
-            answer = await llm.complete(prompt, temperature=0.0)
-        if not isinstance(answer, str):
-            answer = str(answer)
-        citations = list({f"{p['source_doc']}#{p['source_span']}" for p in fetched})
-        return {
-            "answer": answer,
-            "citations": citations,
-            "latency_ms": 0.0,  # runner wraps with timing
-            "tokens": len(prompt.split()),
-        }
+            answerer = Answerer(llm=llm, token_budget=cfg.answer.token_budget)
+            t0 = time.perf_counter()
+            q_vec = (await emb.embed([question]))[0]
+            seeds = store.vector_search_propositions(
+                query_vec=q_vec.tolist(), k=cfg.retrieval.pagerank.top_m_entities
+            )
+            evidence = store.fetch_propositions([s["id"] for s in seeds])
+            answer = await answerer.answer(question=question, propositions=evidence)
+            latency_ms = (time.perf_counter() - t0) * 1000
+        return result_record(question, answer, evidence, latency_ms)
     finally:
         store.close()

@@ -1,16 +1,15 @@
-"""OraGraphRAG baseline runner — wires the live system into the bench harness."""
+"""OraGraphRAG in the bench harness, with and without query-conditioned reweighting."""
 
 from __future__ import annotations
+
+import time
+from types import SimpleNamespace
 
 from oragraphrag.config import Config
 
 
 async def run(question: str, cfg: Config) -> dict:
-    """Run one question through the full OraGraphRAG pipeline.
-
-    Returns {answer, citations, latency_ms, tokens}. Caller (the bench
-    runner) wraps the per-question call in latency timing and try/except.
-    """
+    from oragraphrag.bench.record import result_record
     from oragraphrag.embed import Embedder, build_axis_vectors
     from oragraphrag.embed_backends import build_embed_backend
     from oragraphrag.graph import GraphStore
@@ -26,14 +25,20 @@ async def run(question: str, cfg: Config) -> dict:
             pipeline = QueryPipeline(
                 cfg=cfg, graph=store, embedder=emb, llm=llm, axis_vectors=axes
             )
+            t0 = time.perf_counter()
             result = await pipeline.query(question)
-            return {
-                "answer": result.answer.text,
-                "citations": [
-                    f"{c.source_doc}#{c.source_span}" for c in result.answer.citations
-                ],
-                "latency_ms": float(sum(result.latency_ms.values())),
-                "tokens": len(result.answer.text.split()),  # rough word-count proxy
-            }
+            latency_ms = (time.perf_counter() - t0) * 1000
+        return result_record(question, result.answer, result.evidence, latency_ms)
     finally:
         store.close()
+
+
+async def _run_static(question: str, cfg: Config) -> dict:
+    """Ablation: the same graph walk with every axis weighted equally."""
+    static = cfg.model_copy(deep=True)
+    static.retrieval.amplitude.alpha = 0.0
+    static.retrieval.amplitude.beta = 0.0
+    return await run(question, static)
+
+
+static_weights = SimpleNamespace(run=_run_static)

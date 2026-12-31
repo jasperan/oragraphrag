@@ -1,16 +1,16 @@
 """Run a BenchSuite against one or more baseline systems and aggregate metrics.
 
-Each per-question record carries: id, hops, correctness (0-4 judge score),
-citation P/R, latency_ms, tokens. Each system aggregate carries: n, medians
-across the per-question records, and the full per-question list for paper
-appendix tables.
+Each per-question record carries: id, hops, correctness (0-4 judge score), citation P/R,
+evidence recall, refused, latency_ms, tokens and the answer. Precision is None when an
+answer cites nothing: a refusal is not a precise answer, and is counted as a refusal.
+Each system aggregate carries means and medians over those records, plus the records.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import statistics
-import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,12 +34,8 @@ def load_suite(path: str | Path) -> BenchSuite:
 
 
 async def _run_one(system: str, question: str, cfg: Config) -> dict:
-    """Dispatch one question to one baseline. Latency timed by the caller."""
-    runner = REGISTRY[system]
-    t0 = time.perf_counter()
-    out = await runner.run(question, cfg)
-    out["latency_ms"] = (time.perf_counter() - t0) * 1000
-    return out
+    """Dispatch one question to one baseline."""
+    return await REGISTRY[system].run(question, cfg)
 
 
 async def run_suite(
@@ -48,61 +44,80 @@ async def run_suite(
     suite: str,
     systems: Iterable[str],
     limit: int | None,
+    concurrency: int = 1,
 ) -> dict:
     """Run every baseline in `systems` over the suite; return per-system aggregates."""
     items = load_suite(suite).items
     if limit:
-        items = items[: limit]
+        items = items[:limit]
+    gate = asyncio.Semaphore(concurrency)
 
     async with LLM(cfg) as judge_llm:
-        results: dict[str, dict] = {}
-        for system in systems:
-            per_q: list[dict] = []
-            for it in items:
+
+        async def ask(system: str, it: dict) -> dict:
+            async with gate:
                 out = await _run_one(system, it["question"], cfg)
                 score = await judge_call(
                     it["question"], it["gold_answer"], out["answer"], judge_llm
                 )
-                precision, recall = citation_pr(
-                    gold=it.get("gold_doc_ids", []),
-                    pred=out.get("citations", []),
-                )
-                per_q.append(
-                    {
-                        "id": it.get("id"),
-                        "hops": it.get("hops", 1),
-                        "correctness": score,
-                        "citation_precision": precision,
-                        "citation_recall": recall,
-                        "latency_ms": out["latency_ms"],
-                        "tokens": out.get("tokens", 0),
-                    }
-                )
-            results[system] = _aggregate(per_q)
+            gold, cited = it.get("gold_doc_ids", []), out.get("citations", [])
+            precision, recall = citation_pr(gold=gold, pred=cited)
+            _, evidence_recall = citation_pr(gold=gold, pred=out.get("retrieved", []))
+            return {
+                "id": it.get("id"),
+                "hops": it.get("hops", 1),
+                "correctness": score,
+                "citation_precision": precision if cited else None,
+                "citation_recall": recall if gold else None,
+                "evidence_recall": evidence_recall if gold else None,
+                "refused": out.get("refused", False),
+                "latency_ms": out["latency_ms"],
+                "tokens": out.get("tokens", 0),
+                "answer": out["answer"],
+            }
 
-    return {"suite": suite, "systems": results}
+        results = {
+            system: _aggregate(await asyncio.gather(*(ask(system, it) for it in items)))
+            for system in systems
+        }
+
+    return {
+        "suite": suite,
+        "config": {
+            "llm": cfg.llm.oci_grok.model
+            if cfg.llm.provider == "oci_grok"
+            else cfg.llm.ollama.model,
+            "embeddings": f"{cfg.embeddings.provider}, {cfg.embeddings.dim} dimensions",
+            "evidence_per_question": cfg.retrieval.pagerank.top_m_entities,
+            "concurrency": concurrency,
+        },
+        "systems": results,
+    }
+
+
+def _mean(values: Iterable[float | None]) -> float | None:
+    known = [v for v in values if v is not None]
+    return round(statistics.fmean(known), 4) if known else None
 
 
 def _aggregate(per_q: list[dict]) -> dict:
-    """Compute medians for a single system's per-question results."""
+    """Summarise a single system's per-question results."""
     if not per_q:
-        return {
-            "n": 0,
-            "median_correctness": 0,
-            "median_latency_ms": 0,
-            "median_tokens": 0,
-            "median_citation_precision": 0,
-            "median_citation_recall": 0,
-            "per_question": [],
-        }
+        return {"n": 0, "per_question": []}
+    answerable = [q for q in per_q if q["hops"] != 0]
     return {
         "n": len(per_q),
+        "mean_correctness": _mean(q["correctness"] for q in per_q),
         "median_correctness": statistics.median(q["correctness"] for q in per_q),
+        "correctness_by_hops": {
+            str(h): _mean(q["correctness"] for q in per_q if q["hops"] == h)
+            for h in sorted({q["hops"] for q in per_q})
+        },
+        "wrong_refusals": sum(q["refused"] for q in answerable),
+        "mean_citation_precision": _mean(q["citation_precision"] for q in per_q),
+        "mean_citation_recall": _mean(q["citation_recall"] for q in per_q),
+        "mean_evidence_recall": _mean(q["evidence_recall"] for q in per_q),
         "median_latency_ms": statistics.median(q["latency_ms"] for q in per_q),
         "median_tokens": statistics.median(q["tokens"] for q in per_q),
-        "median_citation_precision": statistics.median(
-            q["citation_precision"] for q in per_q
-        ),
-        "median_citation_recall": statistics.median(q["citation_recall"] for q in per_q),
         "per_question": per_q,
     }

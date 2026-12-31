@@ -404,6 +404,10 @@ def bench_cmd(
     limit: int | None = typer.Option(
         None, "--limit", help="Cap the number of questions for smoke runs."
     ),
+    concurrency: int = typer.Option(
+        1, "--concurrency", min=1, help="Questions in flight. Above 1, latency includes queueing."
+    ),
+    out: Path = typer.Option(None, "--out", help="Write the full result here as JSON."),  # noqa: B008
     config: Path = typer.Option(None, "--config", "-c", help="Path to config.yaml."),  # noqa: B008
 ) -> None:
     """Run the benchmark harness across one or more baselines."""
@@ -411,10 +415,22 @@ def bench_cmd(
 
     cfg = _load_config(config)
     systems_list = [s.strip() for s in systems.split(",") if s.strip()]
+    from oragraphrag.bench.baselines import REGISTRY
+
+    unknown = sorted(set(systems_list) - set(REGISTRY))
+    if unknown:
+        console.print(f"[red]unknown system {unknown}; choose from {sorted(REGISTRY)}[/red]")
+        raise typer.Exit(2)
     if not Path(suite).exists():
         console.print(f"[red]bench suite not found: {suite}[/red]")
         raise typer.Exit(1)
     result = asyncio.run(
-        run_suite(cfg, suite=suite, systems=systems_list, limit=limit)
+        run_suite(
+            cfg, suite=suite, systems=systems_list, limit=limit, concurrency=concurrency
+        )
     )
+    if out is not None:
+        out.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n")
+        for system in result["systems"].values():
+            del system["per_question"]
     console.print_json(json.dumps(result))

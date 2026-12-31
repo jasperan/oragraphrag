@@ -10,9 +10,15 @@ services:
       - WORKLOAD_TYPE=ATP
       - ADMIN_PASSWORD=${ADB_ADMIN_PASSWORD:?run ./install.sh first, it writes .env}
       - WALLET_PASSWORD=${ADB_WALLET_PASSWORD:?run ./install.sh first, it writes .env}
-    volumes:
-      - oragraphrag-adb-data:/u01/data
-    # The image ships its own healthcheck: healthy means the database services are registered.
+      - START_ORDS=false
+    # The image's own check passes before the ADMIN password is set; the marker file is
+    # written once the database accepts logins.
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /u01/container_state/MYATP.plugged && $$RUNTIME_SCRIPTS/healthcheck.sh >/dev/null"]
+      interval: 5s
+      timeout: 10s
+      retries: 120
+    # The data lives in the container: `docker compose stop` keeps it, `down` deletes it.
     restart: unless-stopped
 
   # Optional local LLM: docker compose --profile ollama up -d
@@ -27,5 +33,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  oragraphrag-adb-data:
   oragraphrag-ollama-data:

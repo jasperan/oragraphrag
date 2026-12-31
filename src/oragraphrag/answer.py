@@ -29,7 +29,8 @@ class AnswerResult:
     citations: list[Citation]
 
 
-_NO_INFO = "I don't have information about that in the indexed corpus."
+NO_INFO = "I don't have information about that in the indexed corpus."
+_NO_INFO = NO_INFO
 
 
 def _normalize_pid(pid: Any) -> bytes:
@@ -88,7 +89,7 @@ class Answerer:
         propositions: list[dict],
     ) -> AnswerResult:
         if not propositions:
-            return AnswerResult(text=_NO_INFO, citations=[])
+            return AnswerResult(text=NO_INFO, citations=[])
 
         # Truncate from the tail if the rendered prompt would exceed the budget.
         # Propositions arrive in score order from the retrieval kernel, so the

@@ -9,8 +9,14 @@ from oragraphrag.bench.runner import BenchSuite, load_suite, run_suite
 from oragraphrag.config import Config
 
 
-def test_registry_has_all_four_baselines():
-    assert set(REGISTRY) == {"naive_rag", "graphrag", "lightrag", "oragraphrag"}
+def test_registry_has_all_baselines():
+    assert set(REGISTRY) == {
+        "naive_rag",
+        "graphrag",
+        "lightrag",
+        "oragraphrag",
+        "oragraphrag_static",
+    }
 
 
 def test_citation_pr_handles_partial_overlap():
@@ -167,6 +173,31 @@ async def test_run_suite_records_median_correctness(tmp_path, monkeypatch):
     monkeypatch.setattr("oragraphrag.bench.runner.judge_call", fake_judge_call)
     out = await run_suite(cfg=Config(), suite=str(suite_path), systems=["naive_rag"], limit=None)
     assert out["systems"]["naive_rag"]["median_correctness"] == 3
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_is_counted_and_never_scored_as_perfect_precision(tmp_path, monkeypatch):
+    suite_path = tmp_path / "suite.jsonl"
+    suite_path.write_text(
+        json.dumps({"id": "q1", "question": "Q?", "gold_answer": "A.",
+                    "gold_doc_ids": ["d.md#s"], "hops": 1}) + "\n"
+    )
+
+    async def refuses(system, question, cfg):
+        return {"answer": "no", "citations": [], "retrieved": ["d.md#s"], "refused": True,
+                "latency_ms": 1.0, "tokens": 50}
+
+    async def fake_judge_call(question, gold, predicted, llm):
+        return 0
+
+    monkeypatch.setattr("oragraphrag.bench.runner._run_one", refuses)
+    monkeypatch.setattr("oragraphrag.bench.runner.judge_call", fake_judge_call)
+    out = await run_suite(cfg=Config(), suite=str(suite_path), systems=["naive_rag"], limit=None)
+    agg = out["systems"]["naive_rag"]
+    assert agg["mean_citation_precision"] is None
+    assert agg["mean_citation_recall"] == 0.0
+    assert agg["mean_evidence_recall"] == 1.0
+    assert agg["wrong_refusals"] == 1
 
 
 def test_judge_prompt_template_includes_question_and_gold():
