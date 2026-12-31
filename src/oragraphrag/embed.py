@@ -1,4 +1,4 @@
-"""Embedding adapter. Wraps Oracle 23ai VECTOR_EMBEDDING / Ollama / sentence-transformers.
+"""Embedding adapter. Wraps Oracle VECTOR_EMBEDDING / Ollama / sentence-transformers.
 
 Concrete backends live in `embed_backends.py`. Callers inject a backend that
 exposes `dim: int` and `async embed(texts) -> np.ndarray`.

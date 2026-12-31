@@ -11,6 +11,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --frozen
-      - run: uv run --frozen ruff check src tests
+      - run: uv run --frozen ruff check src tests scripts
       # Offline suite only: pyproject deselects the oracle/llm tests, which rebuild the schema of a live Oracle.
       - run: uv run --frozen pytest

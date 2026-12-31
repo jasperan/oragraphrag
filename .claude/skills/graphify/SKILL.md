@@ -1,65 +1,35 @@
 ---
 name: graphify
-description: Ingest the current folder into the OraGraphRAG Oracle 23ai property graph. Triggers when the user types /graphify or asks to graphify, ingest, or index a folder/codebase into the knowledge graph.
+description: Ingest the current folder into the OraGraphRAG property graph on Oracle AI Database. Triggers when the user types /graphify or asks to graphify, ingest, or index a folder/codebase into the knowledge graph.
 ---
 
-# /graphify — ingest the current folder into OraGraphRAG
+# /graphify: ingest the current folder into OraGraphRAG
 
-You are running the OraGraphRAG ingest pipeline against the current
-working directory. Each run produces a namespaced subgraph keyed on the
-folder path; re-running on the same folder is idempotent (existing
-buffers are skipped via the IngestLedger).
+`OGR_HOME` is the path of the oragraphrag clone. Its `.env` and `config.yaml` hold the
+connection, so every command runs from there. If `OGR_HOME` is not set, ask for the path.
 
-## Pre-flight checks
-
-Before running, verify the environment:
-
-1. `oragraphrag --version` works (the CLI is installed and on PATH).
-2. Either `./config.yaml` exists in the folder being graphified OR a
-   global config is set via the `OGR_CONFIG` env var. If neither, abort
-   and tell the user.
-3. Oracle 23ai container is healthy:
-   `docker exec oragraphrag-oracle /opt/oracle/checkDBStatus.sh` returns 0.
-4. Either Ollama is up OR OCI Grok 4.3 credentials are configured per
-   the active config.yaml.
-
-## Execution
-
-Run synchronously, blocking until done:
+## Check first
 
 ```bash
-oragraphrag graphify "$(pwd)" --config "${OGR_CONFIG:-./config.yaml}"
+docker inspect -f '{{.State.Health.Status}}' oragraphrag-db   # healthy, unless they use their own database
+(cd "$OGR_HOME" && uv run oragraphrag sources)                 # connects and lists what is indexed
 ```
 
-Capture the JSON stats output. It looks like:
+If the second command fails, show its message and stop. `./install.sh` in `$OGR_HOME` sets
+up the database.
 
-```json
-{
-  "buffers": 32,
-  "skipped": 0,
-  "failed": 1,
-  "propositions": 127,
-  "rels": 133,
-  "entities": 232,
-  "source_id": "src_<hex>"
-}
+## Run
+
+```bash
+folder="$(pwd)"; (cd "$OGR_HOME" && uv run oragraphrag graphify "$folder")
 ```
 
-## Report back
+It blocks until done and prints counts as JSON. Running it again on the same folder skips
+sections already indexed; `--reextract` starts that folder over.
 
-Tell the user, in one short paragraph:
+## Report
 
-- The `source_id` that was assigned (so they can refer to it for scoped queries).
-- How many propositions and edges were ingested.
-- How many buffers failed (and recommend checking `logs/extract-failures.jsonl` if non-zero).
-- That subsequent queries can scope to this source via `oragraphrag query "..." --source $(pwd)`.
-
-If graphify failed entirely (non-zero exit), surface the error message and
-do not pretend it succeeded.
-
-## Why this matters
-
-Each `/graphify` builds a per-source subgraph in the shared Oracle 23ai
-instance. Future Claude Code sessions can query across all ingested
-sources, enabling continual learning: knowledge from session N is
-available in session N+M without re-ingesting.
+In one short paragraph: the `source_id`, how many propositions and relations were stored,
+how many buffers failed (details in `$OGR_HOME/logs/extract-failures.jsonl`), and that
+`oragraphrag query "..." --source "<folder>"` asks only this folder. If the command failed,
+show the error.

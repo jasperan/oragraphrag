@@ -38,9 +38,9 @@ projection of the query embedding onto five ontology-axis vectors
 \textit{exemplification}). The reweighted bounded subgraph is then walked by
 personalized PageRank, surfacing the most relevant propositions for a final
 grounded LLM answer. Unlike static graph-augmented RAG systems (Microsoft
-GraphRAG, LightRAG), edge weights respond to the query's ontology intent,
-which we show improves multi-hop recall on a 200-question Oracle Database
-23ai documentation Q\&A suite. The system runs on Oracle 23ai's native
+GraphRAG, LightRAG), edge weights respond to the query's ontology intent.
+On a 197-question suite over a small Oracle documentation corpus, the method
+matches vector-only retrieval but does not improve on it. The system runs on Oracle 23ai's native
 Property Graph, AI Vector Search, and JSON Duality Views, with the LLM
 layer routable to OCI Generative AI (Grok 4.3) or local Ollama.
 \end{abstract}
@@ -187,18 +187,17 @@ back into structured \texttt{Citation} objects.
 
 \subsection{Setup}
 
-We benchmark four systems on a 200-question Oracle 23ai documentation Q\&A
-suite (80 single-hop, 80 two-hop, 40 three-hop):
+We benchmark three systems on a 197-question Oracle documentation Q\&A
+suite (80 single-hop, 77 two-hop, 30 three-hop, 10 unanswerable):
 
 \begin{itemize}
   \item \textbf{naive\_rag}: top-$k$ vector retrieval over the same
         proposition table, same LLM.
-  \item \textbf{graphrag}: Microsoft GraphRAG, same corpus, same LLM.
-  \item \textbf{lightrag}: LightRAG dual-level retrieval, same corpus, same LLM.
+  \item \textbf{oragraphrag\_static}: this paper without reweighting.
   \item \textbf{oragraphrag}: this paper.
 \end{itemize}
 
-All four use the same OCI Generative AI Grok 4.3 endpoint for both
+All three use the same OCI Generative AI Grok 4.3 endpoint for both
 extraction and answering, and the same Oracle 23ai \texttt{ALL\_MINILM\_L12\_V2}
 embedding model.
 
@@ -227,14 +226,16 @@ embedding model.
 
 \subsection{Findings}
 
-\paragraph{Multi-hop recall.} TODO: report median correctness deltas across hops.
-\paragraph{Token efficiency.} TODO: report tokens-per-query comparison.
+\paragraph{Correctness.} The three systems are close (Table~\ref{tab:main}).
+Reweighting shows no gain over static weights or over vector-only retrieval,
+including on multi-hop questions. Vector retrieval already reaches 0.95
+evidence recall on this corpus, which leaves the graph little to add.
 \paragraph{Axis activation patterns.} TODO: discuss Figure~\ref{fig:heatmap}.
 
 \section{Discussion}
 \label{sec:discussion}
 
-\paragraph{Why amplitude reweighting helps multi-hop.} Multi-hop questions
+\paragraph{Why amplitude reweighting could help multi-hop.} Multi-hop questions
 typically combine relations on different axes (e.g., a causal chain
 through a temporal sequence). The amplitude vector captures this
 combination explicitly, so the reweighted subgraph emphasizes exactly
@@ -266,13 +267,14 @@ work.
 
 \section*{Reproducibility}
 
-All code, the 200-question suite, and per-baseline configs are checked in
+All code, the 197-question suite, and per-baseline configs are checked in
 at \url{https://github.com/jasperan/oragraphrag}. Run
 
 \begin{verbatim}
-docker compose up -d oracle-free ollama
-oragraphrag init-db --rebuild
-oragraphrag bench --suite benchmarks/suites/oracle_docs_qa.jsonl --systems all
+./install.sh
+uv run oragraphrag graphify benchmarks/corpora/oracle_docs
+uv run oragraphrag bench --suite benchmarks/suites/oracle_docs_qa.jsonl \
+  --systems naive_rag,oragraphrag_static,oragraphrag
 \end{verbatim}
 
 to reproduce Table~\ref{tab:main} on a clean machine.

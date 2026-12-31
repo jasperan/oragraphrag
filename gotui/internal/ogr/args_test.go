@@ -264,3 +264,12 @@ func TestConnectionValidate(t *testing.T) {
 		t.Fatalf("Validate() = %v, want nil", err)
 	}
 }
+
+func TestQueryExplainFlag(t *testing.T) {
+	q := NewQuery("", "why?", false, "")
+	q.Explain = true
+	want := []string{"query", "why?", "--explain"}
+	if got := q.Args(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Args() = %q, want %q", got, want)
+	}
+}

@@ -27,7 +27,7 @@ func verbs() []struct {
 		{"sources", "List the distinct source ids currently in the graph"},
 		{"export", "Export the accumulated graph as a JSONL fine-tuning corpus"},
 		{"bench", "Run the benchmark harness across one or more baselines"},
-		{"init-db", "Create tables, HNSW indexes, the property graph and axis rows"},
+		{"init-db", "Create tables, vector indexes, the property graph and axis rows"},
 	}
 }
 
@@ -231,6 +231,7 @@ type commandAnswers struct {
 	// query
 	Question string
 	DryRun   bool
+	Explain  bool
 	Source   string
 	// export
 	Out    string
@@ -321,6 +322,13 @@ func newCommandForm(verb string, sources []string) (*huh.Form, *commandAnswers) 
 					Affirmative("Yes, dry run").
 					Negative("No, run it").
 					Value(&a.DryRun),
+
+				huh.NewConfirm().
+					Title("Explain?").
+					Description("Also shows how the question weighted the graph.").
+					Affirmative("Yes, explain").
+					Negative("No, only the answer").
+					Value(&a.Explain),
 			).Title("Scope"),
 		), a
 
@@ -435,7 +443,9 @@ func buildCommand(verb string, a *commandAnswers, conn ogr.Connection) (ogr.Comm
 	case "graphify":
 		cmd = ogr.NewGraphify(conn.Config, a.Folder, a.Reextract)
 	case "query":
-		cmd = ogr.NewQuery(conn.Config, a.Question, a.DryRun, a.Source)
+		q := ogr.NewQuery(conn.Config, a.Question, a.DryRun, a.Source)
+		q.Explain = a.Explain
+		cmd = q
 	case "export":
 		cmd = ogr.NewExport(conn.Config, a.Out, a.Format, a.Source)
 	case "bench":

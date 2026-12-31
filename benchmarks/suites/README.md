@@ -2,41 +2,26 @@
 
 ## oracle_docs_qa.jsonl
 
-200 questions probing Oracle 23ai documentation across single-hop, two-hop,
-and three-hop reasoning.
+197 questions about the documents in `benchmarks/corpora/oracle_docs`. The questions and the
+reference answers were generated and have not been checked by a person. Some multi-hop
+answers draw a conclusion the documents do not state.
 
-**STATUS: SCAFFOLDING, NOT YET HUMAN-VALIDATED.**
+| Hops | Count |
+|---|---|
+| 1 | 80 |
+| 2 | 77 |
+| 3 | 30 |
+| 0 (no answer in the documents) | 10 |
 
-The current content was generated programmatically from topic templates to
-let the bench harness exercise its full pipeline shape (80/80/40 split by
-hops, plausible `doc#section` references, real Oracle terminology). Before
-the paper benchmark is run, a human curator must:
+`oracle_docs_qa.smoke.jsonl` is a five-question version. `axis_intent.jsonl` holds 50 questions
+labelled with the axis they ask about, for `scripts/eval_axes.py`.
 
-1. Replace placeholder gold answers with answers grounded in the actual
-   Oracle 23ai documentation slice being indexed.
-2. Verify that the `gold_doc_ids` point at sections that actually exist
-   in the indexed corpus.
-3. Refine multi-hop questions so they genuinely require the listed hop
-   count (the templates produce plausible but not always strictly
-   multi-hop questions).
-4. Add a small number of negative-control questions (questions whose
-   answers are *not* in the corpus) to exercise the "I don't have
-   information" path.
-
-The 5-question smoke suite from Task 15 (now `oracle_docs_qa.smoke.jsonl`)
-remains available for fast iteration.
-
-## Distribution
-
-| Hops | Count | IDs           |
-|------|------:|---------------|
-| 1    |    80 | q001 .. q080  |
-| 2    |    80 | q081 .. q160  |
-| 3    |    40 | q161 .. q200  |
+The `graphrag` and `lightrag` systems are stubs: they need indexes built by those projects
+and stop with instructions.
 
 ## Topical coverage
 
-The scaffolding draws from eight Oracle 23ai topical clusters:
+Eight topics:
 
 - `vectors` — VECTOR datatype, format, precision
 - `indexes` — HNSW, IVF, accuracy tuning

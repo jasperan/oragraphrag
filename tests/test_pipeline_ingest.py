@@ -310,6 +310,30 @@ async def test_pipeline_canonicalizes_repeated_entities():
 
 
 @pytest.mark.asyncio
+async def test_stats_count_what_the_graph_stores_not_repeats_across_sections():
+    class _SameExtractor:
+        async def extract(self, passage):
+            triple = {
+                "subject": "alpha",
+                "predicate": "rel",
+                "object": "beta",
+                "ontology_axis": "causal",
+                "confidence": 0.9,
+            }
+            return {"propositions": [{"text": passage, "triples": [triple]}]}
+
+    cfg = Config()
+    cfg.embeddings.dim = 8
+    p = IngestPipeline(
+        cfg=cfg, graph=_SpyGraph(), embedder=_StubEmbedder(), extractor=_SameExtractor()
+    )
+    stats = await p.run(
+        Buffer(doc_id="d.md", section_path=s, text=s, span_hashes=[s]) for s in ("one", "two")
+    )
+    assert (stats["propositions"], stats["entities"], stats["rels"]) == (2, 2, 1)
+
+
+@pytest.mark.asyncio
 async def test_pipeline_concurrency_bounded_by_config():
     """Verify the pipeline respects cfg.ingest.extract_concurrency."""
 

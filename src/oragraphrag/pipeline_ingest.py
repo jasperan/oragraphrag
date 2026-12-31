@@ -54,6 +54,8 @@ class IngestPipeline:
         self.embedder = embedder
         self.extractor = extractor
         self.source_id = source_id
+        self._entities: set[str] = set()
+        self._rels: set[tuple[str, str, str]] = set()
 
     async def run(self, buffers: Iterable[Buffer]) -> dict[str, int]:
         stats = {
@@ -180,6 +182,13 @@ class IngestPipeline:
                 text=buf.text,
             )
         )
-        stats["entities"] += written.entities
+        # Sections repeat entities and relations, and the graph stores each once.
+        self._entities.update(e.name.upper() for e in entities)
+        self._rels.update(
+            (t.subject.upper(), t.predicate, t.object.upper())
+            for p in ingest_props
+            for t in p.triples
+        )
+        stats["entities"] = len(self._entities)
         stats["propositions"] += written.propositions
-        stats["rels"] += written.rels
+        stats["rels"] = len(self._rels)

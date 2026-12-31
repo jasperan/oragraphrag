@@ -39,7 +39,7 @@ def build_training_example(
     text = prop_row.get("text", "") or ""
     if predicate:
         prompt = (
-            "Answer this question grounded in Oracle 23ai docs: "
+            "Answer from the indexed documents: "
             f"What does the corpus say about {predicate}?"
         )
     else:

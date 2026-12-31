@@ -225,11 +225,12 @@ type Query struct {
 	Question string
 	DryRun   bool
 	Source   string
+	Explain  bool
 }
 
 // NewQuery builds the "query" invocation.
 func NewQuery(config, question string, dryRun bool, source string) Query {
-	return Query{common{config}, question, dryRun, source}
+	return Query{common: common{config}, Question: question, DryRun: dryRun, Source: source}
 }
 
 func (Query) Verb() string { return "query" }
@@ -243,6 +244,9 @@ func (c Query) Args() []string {
 	args := []string{"query", c.Question}
 	if c.DryRun {
 		args = append(args, "--dry-run")
+	}
+	if c.Explain {
+		args = append(args, "--explain")
 	}
 	if s := strings.TrimSpace(c.Source); s != "" {
 		args = append(args, "--source", s)
