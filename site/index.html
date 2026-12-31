@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OraGraphRAG: graph RAG where the question sets the weight</title>
+<meta name="description" content="Graph RAG inside one free Oracle AI Database. Index a folder, ask a question, get an answer with citations. The question decides how much each kind of link counts.">
+<meta name="theme-color" content="#ffb4c8">
+<meta property="og:title" content="OraGraphRAG: the question sets the weight">
+<meta property="og:description" content="Graph RAG inside one free Oracle AI Database, with citations.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://jasperan.github.io/oragraphrag/">
+<meta property="og:image" content="https://jasperan.github.io/oragraphrag/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/roboto-flex.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <a class="name" href="./">OraGraphRAG</a>
+  <nav aria-label="Main">
+    <a href="#fit">Is it for you?</a>
+    <a href="#benchmark">Benchmark</a>
+    <a href="https://github.com/jasperan/oragraphrag">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="hero" id="hero">
+    <div class="offer">
+      <h1>Graph RAG where the question sets the weight.</h1>
+      <div>
+        <p>OraGraphRAG turns a folder of documents into facts and links inside one free Oracle AI Database, then answers questions with citations. Ask why, and causal links count more. Ask when, and temporal ones do.</p>
+        <p class="actions"><a class="button" href="#run">Run it</a> <a href="https://github.com/jasperan/oragraphrag">Read the code</a></p>
+      </div>
+    </div>
+
+    <div class="specimen">
+      <fieldset class="questions">
+        <legend>Ask</legend>
+        <label><input type="radio" name="q" value="0" checked><span>Why did my container run out of memory?</span></label>
+        <label><input type="radio" name="q" value="1"><span>What kinds of vector indexes are there?</span></label>
+        <label><input type="radio" name="q" value="2"><span>When was the VECTOR datatype introduced?</span></label>
+        <label><input type="radio" name="q" value="3"><span>What does IVF refer to?</span></label>
+        <label><input type="radio" name="q" value="4"><span>Give me an example of a duality view.</span></label>
+      </fieldset>
+      <dl class="axes">
+        <div style="--w:.91"><dt>causal</dt><dd>0.91</dd></div>
+        <div style="--w:.11"><dt>taxonomic</dt><dd>0.11</dd></div>
+        <div style="--w:.42"><dt>temporal</dt><dd>0.42</dd></div>
+        <div style="--w:.56"><dt>definitional</dt><dd>0.56</dd></div>
+        <div style="--w:.45"><dt>exemplification</dt><dd>0.45</dd></div>
+      </dl>
+      <p class="note">Each word is as heavy as the question makes that kind of link: 0 is Thin, 1 is Black. The questions come from the repo, and the numbers from its embedding model and formula.</p>
+      <p class="sr" role="status" id="said"></p>
+    </div>
+  </section>
+
+  <section class="links" aria-labelledby="links-h">
+    <div class="wrap">
+      <h2 id="links-h">Every fact takes the weight of its link</h2>
+      <p class="lead">Five sentences from the sample documents, weighted for <q id="asked">Why did my container run out of memory?</q></p>
+      <ul>
+        <li style="--w:.91"><span class="fact">The default SYSTEM tablespace in FREEPDB1 uses manual segment space management, which the VECTOR storage layout doesn’t support.</span> <span class="axis">causal</span></li>
+        <li style="--w:.11"><span class="fact">HNSW is a graph-based approximate nearest-neighbor index.</span> <span class="axis">taxonomic</span></li>
+        <li style="--w:.42"><span class="fact">Oracle Database 23ai introduced native SQL property graphs.</span> <span class="axis">temporal</span></li>
+        <li style="--w:.56"><span class="fact">PGQL (Property Graph Query Language) expresses graph pattern matches.</span> <span class="axis">definitional</span></li>
+        <li style="--w:.45"><span class="fact">A typical declaration is Entity KEY (id) LABEL Entity PROPERTIES (id, name, kind).</span> <span class="axis">exemplification</span></li>
+      </ul>
+      <p class="aside">The kinds are assigned by hand on this page. When you index a folder, the LLM assigns them.</p>
+    </div>
+  </section>
+
+  <section class="run" id="run" aria-labelledby="run-h">
+    <div class="wrap">
+      <h2 id="run-h">Run it</h2>
+      <p class="lead">You need Docker, <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>, about 5 GB of disk, and an LLM: OCI Generative AI by default, or a local Ollama model.</p>
+      <div class="code">
+        <pre tabindex="0" aria-label="Install and first question"><code id="cmds">git clone https://github.com/jasperan/oragraphrag &amp;&amp; cd oragraphrag
+./install.sh
+uv run oragraphrag graphify benchmarks/corpora/oracle_docs
+uv run oragraphrag query "Why does creating a VECTOR column in the SYSTEM tablespace fail?"</code></pre>
+        <button type="button" id="copy" hidden>Copy commands</button>
+      </div>
+      <div class="after">
+      <div>
+      <h3>What it answers</h3>
+      <pre class="out">Creating a VECTOR column in the SYSTEM tablespace fails with ORA-43853 because that tablespace uses manual segment space management [P2, P3, P16], which the VECTOR storage layout does not support [P3]. A USERS tablespace with SEGMENT SPACE MANAGEMENT AUTO is required instead [P1].
+
+Citations:
+  [P1] errors.md#Common AI Vector Search Errors / ORA-43853
+  [P2] errors.md#Common AI Vector Search Errors / ORA-43853
+  [P3] errors.md#Common AI Vector Search Errors / ORA-43853
+  [P16] errors.md#Common AI Vector Search Errors / ORA-43853</pre>
+      </div>
+      <div>
+      <h3>What the install does</h3>
+      <p>It starts the database container, writes a generated password to <code>.env</code>, loads the embedding model and creates the schema. That takes about a minute once the image and the model are downloaded.</p>
+      <h3>See the working</h3>
+      <p>Add <code>--explain</code> to a query to print the weights, links and facts behind the answer.</p>
+      </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="fit" id="fit" aria-labelledby="fit-h">
+    <div class="wrap">
+      <h2 id="fit-h">Is it for you?</h2>
+      <div class="two">
+        <div>
+          <h3>Yes, if you want to</h3>
+          <ul>
+            <li>try graph retrieval on Oracle without adding a second database</li>
+            <li>see why an answer came out the way it did, down to each link</li>
+            <li>measure graph retrieval against plain vector search on your own questions</li>
+            <li>index Markdown, text and PDF files, and index them again after edits</li>
+          </ul>
+        </div>
+        <div>
+          <h3>No, if you need</h3>
+          <ul>
+            <li>proof that the graph beats vector search: here it did not</li>
+            <li>a store other than Oracle AI Database, 23ai or later</li>
+            <li>a web interface: it is a command line tool with a terminal UI</li>
+            <li>to run without an LLM</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="how" aria-labelledby="how-h">
+    <div class="wrap">
+      <h2 id="how-h">From folder to answer</h2>
+      <ol>
+        <li><h3>Ingest</h3><p>The LLM turns each section into short facts, with links where they apply. Every link gets one of the five kinds.</p></li>
+        <li><h3>Weigh</h3><p>The question’s vector is compared with one vector per kind, and each link is scaled by the result.</p>
+          <pre tabindex="0" aria-label="Weight formula">amp(axis)    = sigmoid(alpha * cos(question, axis) + beta)
+weight(link) = base_weight(link) * amp(axis of link)</pre></li>
+        <li><h3>Walk</h3><p>Vector search finds where to start, a graph query collects the neighbourhood, and personalized PageRank ranks it with those weights. That ranking is merged with the plain vector one.</p></li>
+        <li><h3>Answer</h3><p>The LLM reads the best facts and the passages they came from, and cites the facts. If they do not answer the question, it says so.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="bench" id="benchmark" aria-labelledby="bench-h">
+    <div class="wrap">
+      <h2 id="bench-h">Does it beat plain vector search? Not on this corpus.</h2>
+      <p class="lead">The three systems are within noise of each other.</p>
+      <div class="result">
+      <table>
+        <caption>Mean correctness from 0 to 4, over 187 questions about 8 short documents</caption>
+        <thead><tr><th scope="col">System</th><th scope="col">All</th><th scope="col">1 hop</th><th scope="col">2 hops</th><th scope="col">3 hops</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Vector search only</th><td>2.53</td><td>3.75</td><td>1.66</td><td>1.53</td></tr>
+          <tr><th scope="row">Graph, fixed weights</th><td>2.57</td><td>3.75</td><td>1.78</td><td>1.43</td></tr>
+          <tr><th scope="row">Graph, weights set by the question</th><td>2.49</td><td>3.81</td><td>1.56</td><td>1.37</td></tr>
+        </tbody>
+      </table>
+      <div>
+      <p>Weighted minus vector-only is -0.04, with a 95% bootstrap interval of -0.17 to +0.08.</p>
+      <p>The corpus is too small to show much: vector search already finds 94% of the right sections. A larger one has not been measured.</p>
+      <p>This is one run. The questions were generated, and an LLM graded the answers.</p>
+      <p><a href="https://github.com/jasperan/oragraphrag#benchmark">Full table and method</a> and <a href="https://github.com/jasperan/oragraphrag/blob/master/benchmark_results.json">every answer</a> are in the repo.</p>
+      </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="end">
+  <p class="last">Ask it why.</p>
+  <p><a class="button" href="#run">Run it</a> <a href="https://github.com/jasperan/oragraphrag">GitHub</a> <a href="https://github.com/jasperan/oragraphrag/blob/master/CHANGELOG.md">Changelog</a> <span>MIT licence</span></p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

@@ -156,9 +156,11 @@ def setup_db_cmd(
 @_reports_errors
 def init_db_cmd(
     config: Path = typer.Option(None, "--config", "-c", help="Path to config.yaml."),  # noqa: B008
-    rebuild: bool = typer.Option(False, "--rebuild", help="Drop and recreate schema."),
+    rebuild: bool = typer.Option(
+        False, "--rebuild", help="Delete all indexed data and recreate the schema."
+    ),
 ) -> None:
-    """Create tables, vector indexes, the property graph, and ontology axis rows."""
+    """Create the tables, vector indexes and property graph."""
     from oragraphrag.embed import Embedder, build_axis_vectors
     from oragraphrag.graph import GraphStore
 
@@ -191,10 +193,10 @@ def init_db_cmd(
 @app.command("graphify")
 @_reports_errors
 def graphify_cmd(
-    folder: Path = typer.Argument(..., exists=True, file_okay=False, help="Folder to ingest."),  # noqa: B008
+    folder: Path = typer.Argument(..., exists=True, file_okay=False, help="Folder to index."),  # noqa: B008
     config: Path = typer.Option(None, "--config", "-c", help="Path to config.yaml."),  # noqa: B008
     reextract: bool = typer.Option(
-        False, "--reextract", help="Remove what this folder contributed, then ingest it again."
+        False, "--reextract", help="Remove what this folder contributed, then index it again."
     ),
 ) -> None:
     """Index a folder: new sections are added, changed and deleted ones are replaced."""
@@ -294,22 +296,21 @@ def query_cmd(
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
-        help="Print what would be queried without touching the DB or LLM.",
+        help="Show the settings without using the database or the LLM.",
     ),
     source: str | None = typer.Option(
         None,
         "--source",
         help=(
-            "Scope retrieval to a single source. Accepts either a folder path "
-            "(hashed via source_id_for_folder) or a literal 'src_<hex>' id."
+            "Search one folder only: its path, or the id that `oragraphrag sources` shows."
         ),
     ),
     explain: bool = typer.Option(
-        False, "--explain", help="Show the axis weights, strongest edges and ranked evidence."
+        False, "--explain", help="Also show the weights, links and facts used."
     ),
     as_json: bool = typer.Option(False, "--json", help="Print the full result as JSON."),
 ) -> None:
-    """Answer a question from the indexed corpus."""
+    """Answer a question from the indexed folders, with citations."""
     if not question.strip():
         raise typer.BadParameter("the question is empty")
     cfg = _load_config(config)
@@ -344,12 +345,20 @@ def query_cmd(
                     axis_vectors=axes,
                     source_filter=source_filter,
                 )
-                result = await pipeline.query(question)
+                with err_console.status("answering"):
+                    result = await pipeline.query(question)
                 if as_json:
                     typer.echo(json.dumps(result.as_dict(), indent=2, ensure_ascii=False))
                     return
                 if explain:
                     _print_explanation(result)
+                if not result.evidence:
+                    where = f"nothing indexed under {source}" if source else "nothing matched"
+                    err_console.print(
+                        f"[yellow]{escape(where)}.[/yellow] "
+                        "`oragraphrag sources` lists the indexed folders.",
+                        soft_wrap=True,
+                    )
                 # Rich would read [P1] as markup and drop the citation markers.
                 console.print(result.answer.text, markup=False, highlight=False)
                 if result.answer.citations:
@@ -420,6 +429,9 @@ def sources_cmd(
         rows = store.describe_sources()
         if not rows:
             console.print("[dim](no sources)[/dim]")
+            err_console.print(
+                "Index a folder first: oragraphrag graphify <folder>", highlight=False
+            )
             return
         # One line per source, id first and never wrapped, so scripts can read it.
         for row in rows:
@@ -446,12 +458,11 @@ def export_cmd(
         None,
         "--source",
         help=(
-            "Scope export to a single source. Accepts a folder path "
-            "(hashed via source_id_for_folder) or a literal 'src_<hex>' id."
+            "Export one folder only: its path, or the id that `oragraphrag sources` shows."
         ),
     ),
 ) -> None:
-    """Export the accumulated graph as a JSONL fine-tuning corpus."""
+    """Write the indexed facts as JSONL for fine-tuning."""
     if format != "finetune":
         err_console.print(f"[red]unsupported format: {format!r}[/red]")
         raise typer.Exit(2)
@@ -474,12 +485,14 @@ def export_cmd(
 @app.command("bench")
 @_reports_errors
 def bench_cmd(
-    suite: str = typer.Option(..., "--suite", help="Path to the bench suite JSONL."),
+    suite: str = typer.Option(..., "--suite", help="JSONL file of questions and answers."),
     systems: str = typer.Option(
-        "oragraphrag", "--systems", help="Comma-separated baseline names."
+        "oragraphrag",
+        "--systems",
+        help="Comma-separated: naive_rag, oragraphrag_static, oragraphrag.",
     ),
     limit: int | None = typer.Option(
-        None, "--limit", min=1, help="Cap the number of questions for smoke runs."
+        None, "--limit", min=1, help="Only the first N questions."
     ),
     concurrency: int = typer.Option(
         1, "--concurrency", min=1, help="Questions in flight. Above 1, latency includes queueing."
@@ -487,7 +500,7 @@ def bench_cmd(
     out: Path = typer.Option(None, "--out", help="Write the full result here as JSON."),  # noqa: B008
     config: Path = typer.Option(None, "--config", "-c", help="Path to config.yaml."),  # noqa: B008
 ) -> None:
-    """Run the benchmark harness across one or more baselines."""
+    """Compare retrieval systems on a question suite."""
     from oragraphrag.bench.runner import run_suite
 
     cfg = _load_config(config)
@@ -501,6 +514,9 @@ def bench_cmd(
     if not Path(suite).exists():
         err_console.print(f"[red]bench suite not found: {suite}[/red]")
         raise typer.Exit(1)
+    if out is not None:
+        # Now, not after a run that can take an hour.
+        out.parent.mkdir(parents=True, exist_ok=True)
     result = asyncio.run(
         run_suite(
             cfg, suite=suite, systems=systems_list, limit=limit, concurrency=concurrency

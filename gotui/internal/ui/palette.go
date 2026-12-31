@@ -32,9 +32,10 @@ const (
 // Chrome styles. Titles are bold primary; metadata is subtext; errors are the
 // only place the error token appears, because it is semantic.
 var (
-	titleStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(hexPrimary))
-	mutedStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color(hexMuted))
-	subtextStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(hexSubtext))
+	titleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(hexPrimary))
+	// Subtext, not muted: this is text people read, and muted is 3.4:1 on the background.
+	mutedStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color(hexSubtext))
+	warningStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(hexWarning))
 	successStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(hexSuccess))
 	errorStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color(hexError))
 	infoStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color(hexInfo))

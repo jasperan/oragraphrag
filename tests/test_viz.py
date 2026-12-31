@@ -21,6 +21,17 @@ def test_render_subgraph_writes_html(tmp_path):
     assert "html" in content.lower()
 
 
+def test_render_subgraph_names_the_entities(tmp_path):
+    edge = {"src": b"\x01", "dst": b"\x02", "weight": 0.7, "predicate": "raises"}
+    edge |= {"ontology_axis": "causal", "src_name": "SYSTEM tablespace", "dst_name": "ORA-43853"}
+    out = tmp_path / "g.html"
+    render_subgraph_html([edge], activations={}, out_path=out)
+    content = out.read_text()
+    assert "SYSTEM tablespace" in content and "ORA-43853" in content
+    assert '<html lang="en">' in content and "<title>OraGraphRAG" in content
+    assert "<h1></h1>" not in content
+
+
 def test_render_subgraph_handles_empty_edges(tmp_path):
     out = tmp_path / "g.html"
     render_subgraph_html([], activations={}, out_path=out)
