@@ -148,7 +148,7 @@ func Styles() *huh.Styles {
 	t.Focused.TextInput.CursorText = t.Focused.TextInput.CursorText.
 		Foreground(colBG).
 		Background(colInfo)
-	t.Focused.TextInput.Placeholder = t.Focused.TextInput.Placeholder.Foreground(colMuted)
+	t.Focused.TextInput.Placeholder = t.Focused.TextInput.Placeholder.Foreground(colSubtext)
 	t.Focused.TextInput.Prompt = t.Focused.TextInput.Prompt.Foreground(colPrimary)
 	t.Focused.TextInput.Text = t.Focused.TextInput.Text.Foreground(colText)
 
@@ -161,13 +161,13 @@ func Styles() *huh.Styles {
 	t.Blurred.NextIndicator = lipgloss.NewStyle()
 	t.Blurred.PrevIndicator = lipgloss.NewStyle()
 
-	// Help footer: keys readable, descriptions muted.
+	// Help footer. Descriptions use subtext: muted is 3.4:1 on the background.
 	t.Help.Ellipsis = t.Help.Ellipsis.Foreground(colMuted)
-	t.Help.ShortKey = t.Help.ShortKey.Foreground(colSubtext)
-	t.Help.ShortDesc = t.Help.ShortDesc.Foreground(colMuted)
+	t.Help.ShortKey = t.Help.ShortKey.Foreground(colText)
+	t.Help.ShortDesc = t.Help.ShortDesc.Foreground(colSubtext)
 	t.Help.ShortSeparator = t.Help.ShortSeparator.Foreground(colDim)
-	t.Help.FullKey = t.Help.FullKey.Foreground(colSubtext)
-	t.Help.FullDesc = t.Help.FullDesc.Foreground(colMuted)
+	t.Help.FullKey = t.Help.FullKey.Foreground(colText)
+	t.Help.FullDesc = t.Help.FullDesc.Foreground(colSubtext)
 	t.Help.FullSeparator = t.Help.FullSeparator.Foreground(colDim)
 
 	t.Group.Title = t.Focused.Title

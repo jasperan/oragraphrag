@@ -14,13 +14,18 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jasperan/oragraphrag/gotui/internal/ogr"
 )
@@ -34,6 +39,7 @@ const (
 	screenCommand
 	screenRunning
 	screenOutput
+	screenLoading
 )
 
 // Messages.
@@ -77,11 +83,17 @@ type Model struct {
 
 	invocation string
 	runErr     error
+	started    time.Time
+	stopped    bool
+	sawError   bool
 	quitting   bool
 
 	// stream carries subprocess output; done reports termination.
 	stream chan ogr.Line
 	done   chan error
+	// cancel stops the subprocess that is running, and exited closes once it is gone.
+	cancel context.CancelFunc
+	exited chan struct{}
 }
 
 // New builds the root model and arms the first screen.
@@ -102,12 +114,14 @@ func New(runner ogr.Runner, conn ogr.Connection, connOK bool, storePath string, 
 		storeLoaded: storeLoaded,
 		connNote:    note,
 		width:       80,
-		height:      24,
-		spinner:     sp,
-		output:      viewport.New(),
+		// Until the first resize message. huh shrinks fields to fit but never grows them back.
+		height:  100,
+		spinner: sp,
+		output:  viewport.New(),
 	}
 	m.output.SetWidth(76)
-	m.output.SetHeight(18)
+	m.output.SetHeight(17)
+	m.output.SoftWrap = true
 
 	if !connOK {
 		f, answers := newConnectionWizard(conn, storePath, storeLoaded)
@@ -190,14 +204,10 @@ func (m *Model) applySize(f *huh.Form) {
 	if f == nil {
 		return
 	}
-	w, h := m.width-4, m.height-8
-	if w < 20 {
-		w = 20
-	}
-	if h < 6 {
-		h = 6
-	}
-	f.WithWidth(w).WithHeight(h)
+	// A height is an upper bound here: huh takes only what the fields need, so the key
+	// help stays next to them instead of at the bottom of a tall terminal.
+	f.WithWidth(maxInt(20, m.width-4))
+	f.Update(tea.WindowSizeMsg{Width: m.width, Height: maxInt(6, m.height-5)})
 }
 
 // Update is the single message pump. While a form is open the form sees every
@@ -207,17 +217,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.output.SetWidth(maxInt(20, msg.Width-4))
-		m.output.SetHeight(maxInt(4, msg.Height-10))
+		m.output.SetHeight(maxInt(4, msg.Height-7))
 		m.applySize(m.form)
 		return m, nil
 
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			m.quitting = true
-			return m, tea.Quit
+			return m, m.stopThenQuit()
 		}
 
 	case sourcesMsg:
+		if m.scr != screenLoading {
+			return m, nil // esc already opened the form without suggestions
+		}
 		// Suggestions are a convenience: an unreachable database degrades the
 		// field to free text rather than blocking the form.
 		if msg.err != nil {
@@ -234,20 +247,62 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateRunning(msg)
 	case screenOutput:
 		return m.updateOutput(msg)
+	case screenLoading:
+		return m.updateLoading(msg)
+	}
+	return m, nil
+}
+
+// stopThenQuit ends the subprocess before the program. It runs in its own process group,
+// so quitting alone would leave an ingest writing to the database with nobody watching.
+func (m *Model) stopThenQuit() tea.Cmd {
+	if m.cancel == nil {
+		return tea.Quit
+	}
+	cancel, exited := m.cancel, m.exited
+	return func() tea.Msg {
+		cancel()
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+		}
+		return tea.QuitMsg{}
+	}
+}
+
+// updateLoading waits for the source ids. They are only suggestions, so esc skips them.
+func (m Model) updateLoading(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		if msg.String() == "esc" {
+			m.cancel()
+			return m, m.startCommand(m.pendingVerb, nil)
+		}
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
 	}
 	return m, nil
 }
 
 // updateForm drives the active form and reacts to its terminal states.
 func (m Model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if key, ok := msg.(tea.KeyPressMsg); ok && key.String() == "esc" {
-		// esc backs out of a command form to the menu; from the menu or the
-		// wizard there is nothing behind it, so it quits.
-		if m.scr == screenCommand {
-			return m, m.startMenu()
+	if key, ok := msg.(tea.KeyPressMsg); ok {
+		switch {
+		case key.String() == "esc" && m.filtering():
+			// huh clears the filter.
+		case key.String() == "esc":
+			// esc backs out to the menu; from the menu, or from the first wizard, there
+			// is nothing behind it, so it quits.
+			if m.scr == screenCommand || (m.scr == screenWizard && m.connOK) {
+				return m, m.startMenu()
+			}
+			m.quitting = true
+			return m, tea.Quit
+		case key.String() == "ctrl+e" && m.scr == screenMenu:
+			return m, m.startWizard()
 		}
-		m.quitting = true
-		return m, tea.Quit
 	}
 
 	updated, cmd := m.form.Update(msg)
@@ -263,6 +318,12 @@ func (m Model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	return m, cmd
+}
+
+// filtering reports whether the focused field is a list being filtered.
+func (m Model) filtering() bool {
+	f, ok := m.form.GetFocusedField().(interface{ GetFiltering() bool })
+	return ok && f.GetFiltering()
 }
 
 // finishForm acts on the answers a form collected.
@@ -331,14 +392,21 @@ func (m Model) finishForm() (tea.Model, tea.Cmd) {
 func (m *Model) loadSources(verb string) tea.Cmd {
 	runner := m.runner
 	runner.Timeout = ogr.SourcesTimeout
+	runner.Env = append(append([]string{}, runner.Env...), m.conn.Env()...)
 	args := append(ogr.NewSourcesCmd(m.conn.Config).Args(), "--ids")
-	return func() tea.Msg {
-		out, err := runner.Capture(context.Background(), args...)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	exited := make(chan struct{})
+	m.cancel, m.exited = cancel, exited
+	m.scr = screenLoading
+	return tea.Batch(m.spinner.Tick, func() tea.Msg {
+		defer close(exited)
+		out, err := runner.Capture(ctx, args...)
 		if err != nil {
 			return sourcesMsg{err: err}
 		}
 		return sourcesMsg{ids: ogr.ParseSources(out)}
-	}
+	})
 }
 
 // runCommand streams a subprocess into the output pane.
@@ -349,38 +417,49 @@ func (m *Model) runCommand(cmd ogr.Command) tea.Cmd {
 	m.output.SetContentLines(m.lines)
 	m.output.GotoBottom()
 	m.runErr = nil
+	m.stopped, m.sawError = false, false
+	m.started = time.Now()
 	m.scr = screenRunning
 
 	// Credentials travel in the child's environment, never in its argv, so the
 	// displayed invocation above is safe to show verbatim.
 	runner := m.runner
 	runner.Env = append(append([]string{}, runner.Env...), m.conn.Env()...)
+	// The CLI writes to a pipe, so it cannot measure the pane itself.
+	runner.Env = append(runner.Env, fmt.Sprintf("COLUMNS=%d", m.output.Width()))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	exited := make(chan struct{})
+	m.cancel, m.exited = cancel, exited
 
 	lines := make(chan ogr.Line, 128)
 	done := make(chan error, 1)
 	m.stream, m.done = lines, done
 
 	go func() {
-		err := runner.Stream(context.Background(), args, func(l ogr.Line) { lines <- l })
+		err := runner.Stream(ctx, args, func(l ogr.Line) {
+			select {
+			case lines <- l:
+			case <-ctx.Done():
+			}
+		})
 		close(lines)
 		done <- err
+		close(exited)
 	}()
 
-	return tea.Batch(m.spinner.Tick, waitForStream(lines), waitForDone(done))
+	return tea.Batch(m.spinner.Tick, waitForStream(lines, done))
 }
 
-func waitForStream(ch <-chan ogr.Line) tea.Cmd {
+// waitForStream delivers the next line, and the result only after the last one. Waiting for
+// both at once let the result overtake buffered lines, which dropped the end of the output.
+func waitForStream(lines <-chan ogr.Line, done <-chan error) tea.Cmd {
 	return func() tea.Msg {
-		l, ok := <-ch
-		if !ok {
-			return nil
+		if l, ok := <-lines; ok {
+			return streamLineMsg(l)
 		}
-		return streamLineMsg(l)
+		return streamDoneMsg{err: <-done}
 	}
-}
-
-func waitForDone(ch <-chan error) tea.Cmd {
-	return func() tea.Msg { return streamDoneMsg{err: <-ch} }
 }
 
 // updateRunning collects streamed output and ends the run.
@@ -388,7 +467,17 @@ func (m Model) updateRunning(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case streamLineMsg:
 		m.appendLine(string(msg.Text), ogr.Line(msg).IsStderr())
-		return m, waitForStream(m.stream)
+		return m, waitForStream(m.stream, m.done)
+
+	case tea.KeyPressMsg:
+		if msg.String() == "esc" && m.cancel != nil {
+			m.stopped = true
+			m.cancel()
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.output, cmd = m.output.Update(msg)
+		return m, cmd
 
 	case streamDoneMsg:
 		m.runErr = msg.err
@@ -404,14 +493,24 @@ func (m Model) updateRunning(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // appendLine adds one line of subprocess output and keeps the view pinned to
-// the bottom, which is where progress appears.
+// the bottom, which is where progress appears, unless the user scrolled up.
 func (m *Model) appendLine(text string, stderr bool) {
 	if stderr {
-		text = errorStyle.Render(text)
+		// The CLI also writes warnings and hints there. An error ends the run, so what
+		// follows one belongs to it.
+		m.sawError = m.sawError || strings.Contains(strings.ToLower(text), "error")
+		style := warningStyle
+		if m.sawError {
+			style = errorStyle
+		}
+		text = style.Render(text)
 	}
+	follow := m.output.AtBottom()
 	m.lines = append(m.lines, text)
 	m.output.SetContentLines(m.lines)
-	m.output.GotoBottom()
+	if follow {
+		m.output.GotoBottom()
+	}
 }
 
 // updateOutput handles the finished-run pane.
@@ -426,12 +525,18 @@ func (m Model) updateOutput(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case "r":
 		if m.verb != "" && m.answers != nil {
 			if cmd, err := buildCommand(m.verb, m.answers, m.conn); err == nil {
+				if d, ok := cmd.(interface{ Destructive() bool }); ok && d.Destructive() {
+					// Dropping data takes a fresh yes in the form, never one stray key.
+					return m, m.startCommand(m.verb, nil)
+				}
 				return m, m.runCommand(cmd)
 			}
 		}
 		return m, m.startMenu()
 	}
-	return m, nil
+	var cmd tea.Cmd
+	m.output, cmd = m.output.Update(msg)
+	return m, cmd
 }
 
 // View renders the active screen.
@@ -450,6 +555,8 @@ func (m Model) render() string {
 		return m.runningView()
 	case screenOutput:
 		return m.outputView()
+	case screenLoading:
+		return m.loadingView()
 	}
 	return ""
 }
@@ -461,38 +568,87 @@ func (m Model) formView() string {
 		screenWizard:  "Connection",
 		screenCommand: m.verb,
 	}[m.scr]
+	for _, v := range verbs() {
+		if m.scr == screenCommand && v.Verb == m.verb {
+			title = v.Desc // the form below is titled with the command itself
+		}
+	}
 
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("  " + title + "  "))
+	conn := ""
 	if m.connOK {
-		b.WriteString("  ")
-		b.WriteString(mutedStyle.Render(m.conn.String()))
+		conn = m.conn.String()
 	}
+	b.WriteString(m.header(title, conn))
 	if m.connNote != "" {
 		b.WriteString("\n  ")
-		b.WriteString(mutedStyle.Render(m.connNote))
+		b.WriteString(mutedStyle.Render(ansi.Truncate(m.connNote, maxInt(20, m.width-3), "…")))
 	}
 	b.WriteString("\n\n  ")
 	b.WriteString(strings.ReplaceAll(m.form.View(), "\n", "\n  "))
+	switch {
+	case m.scr == screenMenu:
+		b.WriteString("\n  " + mutedStyle.Render("ctrl+e connection • esc quit"))
+	case m.scr == screenWizard && !m.connOK:
+		b.WriteString("\n  " + mutedStyle.Render("shift+tab back • esc quit"))
+	default:
+		b.WriteString("\n  " + mutedStyle.Render("shift+tab back • esc menu"))
+	}
 	return b.String()
+}
+
+// header is the first line of every screen: where you are, then one detail cut to fit.
+func (m Model) header(title, detail string) string {
+	left := titleStyle.Render("  " + title + "  ")
+	detail = strings.Join(strings.Fields(detail), " ")
+	return left + mutedStyle.Render(ansi.Truncate(detail, maxInt(0, m.width-lipgloss.Width(left)-1), "…"))
+}
+
+// shortInvocation drops the folder the CLI lives in; the full command heads the output.
+func (m Model) shortInvocation() string {
+	return strings.Replace(m.invocation, m.runner.Bin, filepath.Base(m.runner.Bin), 1)
+}
+
+// loadingView covers the wait for the source ids, which takes a database connection.
+func (m Model) loadingView() string {
+	return m.header(m.pendingVerb, m.conn.String()) + "\n\n  " + m.spinner.View() +
+		mutedStyle.Render("looking up the indexed folders") +
+		"\n\n  " + mutedStyle.Render("esc skip • ctrl+c quit")
 }
 
 // runningView shows the spinner above the live output pane.
 func (m Model) runningView() string {
-	header := titleStyle.Render("  running  ") + subtextStyle.Render(m.invocation)
-	status := "  " + m.spinner.View() + mutedStyle.Render("streaming output  •  ctrl+c to quit")
-	return strings.Join([]string{header, "", panelStyle.Render(m.output.View()), "", status}, "\n")
+	state := time.Since(m.started).Round(time.Second).String()
+	if m.stopped {
+		state = "stopping"
+	}
+	status := "  " + m.spinner.View() + mutedStyle.Render(state+" • esc stop • ctrl+c quit")
+	return strings.Join([]string{
+		m.header("running", m.shortInvocation()), "", panelStyle.Render(m.output.View()), "", status,
+	}, "\n")
 }
 
 // outputView renders the finished (or failed) run.
 func (m Model) outputView() string {
-	var footer string
-	if m.runErr != nil {
-		footer = "  " + errorStyle.Render(fmt.Sprintf("failed: %v", m.runErr))
-	} else {
-		footer = "  " + successStyle.Render("done")
+	title, footer := "finished", "  "+successStyle.Render("done")
+	var exit *ogr.ExitError
+	switch {
+	case m.stopped:
+		title, footer = "stopped", "  "+warningStyle.Render("stopped")
+	case errors.As(m.runErr, &exit):
+		// The pane above already holds the CLI's own message.
+		title, footer = "failed", "  "+errorStyle.Render(fmt.Sprintf("failed (exit %d)", exit.Code))
+	case m.runErr != nil:
+		title, footer = "failed", "  "+errorStyle.Render(fmt.Sprintf("failed: %v", m.runErr))
 	}
-	hint := mutedStyle.Render("    q menu  •  r rerun  •  ctrl+c quit")
+	keys := "q menu • r rerun • ctrl+c quit"
+	if m.output.TotalLineCount() > m.output.Height() {
+		keys = "↑/↓ scroll • " + keys
+	}
+	hint := mutedStyle.Render("  " + keys)
+	if lipgloss.Width(footer)+lipgloss.Width(hint) > m.width {
+		hint = "\n" + mutedStyle.Render("  "+ansi.Truncate(keys, maxInt(10, m.width-3), "…"))
+	}
 	if m.invocation == "" {
 		// A build/validation error never reached a subprocess.
 		return errorStyle.Render("  could not run") + "\n\n  " +
@@ -500,7 +656,7 @@ func (m Model) outputView() string {
 			"\n\n" + hint
 	}
 	return strings.Join([]string{
-		titleStyle.Render("  finished  ") + subtextStyle.Render(m.invocation),
+		m.header(title, m.shortInvocation()),
 		"",
 		panelStyle.Render(m.output.View()),
 		"",

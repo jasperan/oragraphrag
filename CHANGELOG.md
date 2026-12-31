@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- A website in `site/`, deployed to GitHub Pages.
+- Terminal UI: `ctrl+e` changes the connection, `esc` stops a run, the output scrolls, and
+  `--explain` works with `--command query`.
+- `query` says so when nothing is indexed, and shows that it is working.
+
+### Changed
+
+- `render_subgraph_html` labels entities by name instead of by id and colours the heaviest axis.
+- The terminal UI run with `--command` exits with the status of that command.
+
+### Fixed
+
+- Terminal UI: quitting left the running command going, the last lines of output could be lost,
+  long lines were cut, and the menu hid its last rows.
+- Terminal UI: `r` after a rebuild asks again instead of deleting the data a second time.
+- `bench --out` creates the folder before the run, not after it.
+
 ## 0.2.0
 
 Data indexed with 0.1 has to be indexed again: run `./install.sh`, then `graphify`.

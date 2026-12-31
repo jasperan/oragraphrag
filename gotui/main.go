@@ -17,6 +17,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -54,6 +55,7 @@ type options struct {
 	// query
 	question string
 	dryRun   bool
+	explain  bool
 	source   string
 	// export
 	out    string
@@ -79,7 +81,8 @@ func main() {
 // exitCodeFor passes a subprocess failure through unchanged so the front-end is
 // a drop-in for scripts that check the CLI's status.
 func exitCodeFor(err error) int {
-	if code, ok := err.(exitCoder); ok {
+	var code exitCoder
+	if errors.As(err, &code) && code.ExitCode() > 0 {
 		return code.ExitCode()
 	}
 	return 1
@@ -107,11 +110,12 @@ func parseFlags() options {
 	fs.StringVar(&o.dsn, "dsn", "", "Oracle connection string, e.g. localhost:1521/FREEPDB1")
 	fs.StringVar(&o.user, "user", "", "Oracle username")
 
-	fs.StringVar(&o.folder, "folder", "", "graphify: folder to ingest")
-	fs.BoolVar(&o.reextract, "reextract", false, "graphify: clear the ingest ledger first (destructive)")
+	fs.StringVar(&o.folder, "folder", "", "graphify: folder to index")
+	fs.BoolVar(&o.reextract, "reextract", false, "graphify: remove what this folder contributed, then index it again (destructive)")
 
 	fs.StringVar(&o.question, "question", "", "query: the question to answer")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "query: print what would be queried without touching the DB or LLM")
+	fs.BoolVar(&o.explain, "explain", false, "query: also show the weights, links and facts used")
 	fs.StringVar(&o.source, "source", "", "query/export: scope to one source (folder path or src_<hex> id)")
 
 	fs.StringVar(&o.out, "out", "", "export: output JSONL path")
@@ -189,7 +193,7 @@ func runFlagOnly(o options, runner ogr.Runner) error {
 		}
 		fmt.Fprintln(os.Stdout, l.Text)
 	}); err != nil {
-		return fmt.Errorf("%w", err)
+		return err
 	}
 	return nil
 }
@@ -201,7 +205,9 @@ func commandFromFlags(o options) (ogr.Command, error) {
 	case "graphify":
 		return validate(ogr.NewGraphify(o.config, o.folder, o.reextract))
 	case "query":
-		return validate(ogr.NewQuery(o.config, o.question, o.dryRun, o.source))
+		q := ogr.NewQuery(o.config, o.question, o.dryRun, o.source)
+		q.Explain = o.explain
+		return validate(q)
 	case "export":
 		return validate(ogr.NewExport(o.config, o.out, o.format, o.source))
 	case "bench":

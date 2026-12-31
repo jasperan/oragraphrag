@@ -12,8 +12,8 @@ import (
 	"github.com/jasperan/oragraphrag/gotui/internal/ogr"
 )
 
-// verbs lists the real CLI subcommands, in the order cli.py declares them, with
-// the help text each one carries upstream.
+// verbs lists the real CLI subcommands, in the order cli.py declares them, each with a
+// label short enough that the whole menu fits a 42-column terminal.
 func verbs() []struct {
 	Verb string
 	Desc string
@@ -22,12 +22,12 @@ func verbs() []struct {
 		Verb string
 		Desc string
 	}{
-		{"graphify", "Walk a folder and ingest it into the property graph"},
-		{"query", "Answer a question from the indexed corpus"},
-		{"sources", "List the distinct source ids currently in the graph"},
-		{"export", "Export the accumulated graph as a JSONL fine-tuning corpus"},
-		{"bench", "Run the benchmark harness across one or more baselines"},
-		{"init-db", "Create tables, vector indexes, the property graph and axis rows"},
+		{"graphify", "Index a folder"},
+		{"query", "Ask a question"},
+		{"sources", "List indexed folders"},
+		{"export", "Write facts as JSONL"},
+		{"bench", "Compare systems"},
+		{"init-db", "Create the schema"},
 	}
 }
 
@@ -51,7 +51,7 @@ func commandOptions() []huh.Option[string] {
 	for _, v := range verbs() {
 		options = append(options, huh.NewOption(fmt.Sprintf("%-9s %s", v.Verb, v.Desc), v.Verb))
 	}
-	return append(options, huh.NewOption("quit       Exit without running anything", ""))
+	return append(options, huh.NewOption(fmt.Sprintf("%-9s %s", "quit", "Exit"), ""))
 }
 
 // newCommandMenu is the dashboard: a single Select over the real CLI verbs,
@@ -65,10 +65,9 @@ func newCommandMenu() (*huh.Form, *string) {
 	f := form(huh.NewGroup(
 		huh.NewSelect[string]().
 			Title("What do you want to run?").
-			Description("These drive the installed oragraphrag CLI; the answers become its arguments.").
+			Description("Each one asks for its options first.").
 			Options(options...).
-			Value(chosen).
-			Height(len(options)),
+			Value(chosen),
 	))
 	return f, chosen
 }
@@ -128,17 +127,17 @@ func newConnectionWizard(existing ogr.Connection, storePath string, loaded bool)
 		a.Password = existing.Password
 	}
 
-	describeStore := "The password travels to the CLI in its environment, never on the command line."
+	describeStore := "No config folder was found, so it cannot be saved."
 	if storePath != "" {
-		describeStore = fmt.Sprintf("Stored 0600 at %s, outside the repository.", storePath)
+		describeStore = fmt.Sprintf("Saves it, password included, to %s, readable only by you.", storePath)
 	}
 
 	f := form(
 		huh.NewGroup(
 			huh.NewInput().
 				Title("Oracle host").
-				Description("Hostname, or a tnsnames alias. huh renders these as markdown, so quote any underscore.").
-				Placeholder("localhost").
+				Description("Hostname, or a tnsnames alias.").
+				Placeholder("e.g. localhost").
 				Value(&a.Host).
 				Validate(func(s string) error {
 					if strings.TrimSpace(s) == "" {
@@ -149,7 +148,7 @@ func newConnectionWizard(existing ogr.Connection, storePath string, loaded bool)
 
 			huh.NewInput().
 				Title("Port").
-				Description("Leave blank unless the listener is not on the default. Blank stays blank.").
+				Description("Leave blank for a tnsnames alias or the default port.").
 				Placeholder("1521").
 				CharLimit(5).
 				Value(&a.Port).
@@ -166,15 +165,15 @@ func newConnectionWizard(existing ogr.Connection, storePath string, loaded bool)
 
 			huh.NewInput().
 				Title("Service name").
-				Description("The PDB service, e.g. FREEPDB1. Leave blank for a plain alias.").
-				Placeholder("FREEPDB1").
+				Description("Leave blank for a tnsnames alias.").
+				Placeholder("e.g. FREEPDB1").
 				Value(&a.Service),
 		).Title("Oracle connection"),
 
 		huh.NewGroup(
 			huh.NewInput().
 				Title("Username").
-				Placeholder("ORAGRAPH").
+				Placeholder("e.g. ORAGRAPH").
 				Value(&a.Username).
 				Validate(func(s string) error {
 					if strings.TrimSpace(s) == "" {
@@ -185,7 +184,7 @@ func newConnectionWizard(existing ogr.Connection, storePath string, loaded bool)
 
 			huh.NewInput().
 				Title("Password").
-				Description("Masked. Sent to the CLI in its environment, never on the command line.").
+				Description("Passed to the CLI in its environment, never on the command line.").
 				EchoMode(huh.EchoModePassword).
 				Value(&a.Password).
 				Validate(func(s string) error {
@@ -257,9 +256,9 @@ func newCommandForm(verb string, sources []string) (*huh.Form, *commandAnswers) 
 	// without forcing a two-step dance through the menu.
 	sourceField := func() *huh.Input {
 		f := huh.NewInput().
-			Title("Scope to one source").
-			Description("Optional. A folder path, or an id listed by the sources command.").
-			Placeholder("(all sources)").
+			Title("Use one folder only").
+			Description("Optional. A folder path, or an id from sources.").
+			Placeholder("all folders").
 			Value(&a.Source)
 		if len(sources) > 0 {
 			f = f.Suggestions(sources)
@@ -271,9 +270,9 @@ func newCommandForm(verb string, sources []string) (*huh.Form, *commandAnswers) 
 	case "graphify":
 		return form(huh.NewGroup(
 			huh.NewInput().
-				Title("Folder to ingest").
-				Description("Walked recursively; each file becomes spans in the graph.").
-				Placeholder("/data/corpus").
+				Title("Folder to index").
+				Description("Markdown, text and PDF files, subfolders included.").
+				Placeholder("e.g. ../benchmarks/corpora/oracle_docs").
 				Value(&a.Folder).
 				Validate(func(s string) error {
 					path := strings.TrimSpace(s)
@@ -291,10 +290,10 @@ func newCommandForm(verb string, sources []string) (*huh.Form, *commandAnswers) 
 				}),
 
 			huh.NewConfirm().
-				Title("Re-extract? (destructive)").
-				Description("--reextract clears the ingest ledger first, so existing spans are reprocessed.").
-				Affirmative("Yes, clear the ledger").
-				Negative("No, incremental").
+				Title("Start this folder over?").
+				Description("Yes deletes what this folder added before, then indexes all of it again. No reads only new and changed sections.").
+				Affirmative("Yes, delete").
+				Negative("No, update").
 				Value(&a.Reextract),
 		).Title("graphify")), a
 
@@ -303,8 +302,8 @@ func newCommandForm(verb string, sources []string) (*huh.Form, *commandAnswers) 
 			huh.NewGroup(
 				huh.NewText().
 					Title("Question").
-					Description("Answered from the indexed corpus.").
-					Placeholder("How does the query-conditioned edge reweighting kernel work?").
+					Description("Answered from the folders you indexed.").
+					Placeholder("e.g. Why does ORA-43853 happen?").
 					Lines(3).
 					Value(&a.Question).
 					Validate(func(s string) error {
@@ -320,16 +319,16 @@ func newCommandForm(verb string, sources []string) (*huh.Form, *commandAnswers) 
 
 				huh.NewConfirm().
 					Title("Dry run?").
-					Description("Prints what would be queried without touching the database or the LLM.").
+					Description("Shows the settings without using the database or the LLM.").
 					Affirmative("Yes, dry run").
 					Negative("No, run it").
 					Value(&a.DryRun),
 
 				huh.NewConfirm().
 					Title("Explain?").
-					Description("Also shows how the question weighted the graph.").
+					Description("Also shows the weights, links and facts used.").
 					Affirmative("Yes, explain").
-					Negative("No, only the answer").
+					Negative("No, answer only").
 					Value(&a.Explain),
 			).Title("Scope"),
 		), a
@@ -338,8 +337,8 @@ func newCommandForm(verb string, sources []string) (*huh.Form, *commandAnswers) 
 		return form(huh.NewGroup(
 			huh.NewInput().
 				Title("Output path").
-				Description("JSONL file to write.").
-				Placeholder("finetune.jsonl").
+				Description("JSONL file to write. An existing file is replaced.").
+				Placeholder("e.g. train.jsonl").
 				Value(&a.Out).
 				Validate(func(s string) error {
 					if strings.TrimSpace(s) == "" {
@@ -350,7 +349,7 @@ func newCommandForm(verb string, sources []string) (*huh.Form, *commandAnswers) 
 
 			huh.NewSelect[string]().
 				Title("Format").
-				Description("Only finetune is implemented; anything else exits 2.").
+				Description("The only format so far.").
 				Options(huh.NewOption("finetune", ogr.ExportFormatFinetune)).
 				Value(&a.Format),
 
@@ -362,15 +361,15 @@ func newCommandForm(verb string, sources []string) (*huh.Form, *commandAnswers) 
 		for _, name := range ogr.SupportedSystems {
 			label := name
 			if name == "graphrag" || name == "lightrag" {
-				label = name + " (placeholder stub upstream)"
+				label = name + " (not implemented)"
 			}
 			options = append(options, huh.NewOption(label, name))
 		}
 		return form(huh.NewGroup(
 			huh.NewInput().
-				Title("Bench suite").
-				Description("JSONL suite path.").
-				Placeholder("benchmarks/suite.jsonl").
+				Title("Question suite").
+				Description("JSONL file of questions and reference answers.").
+				Placeholder("e.g. ../benchmarks/suites/oracle_docs_qa.jsonl").
 				Value(&a.Suite).
 				Validate(func(s string) error {
 					path := strings.TrimSpace(s)
@@ -384,21 +383,22 @@ func newCommandForm(verb string, sources []string) (*huh.Form, *commandAnswers) 
 				}),
 
 			huh.NewMultiSelect[string]().
-				Title("Baselines").
-				Description("The registry keys the runner knows.").
+				Title("Systems").
+				Description("Space selects.").
 				Options(options...).
+				Height(len(options)+2). // plus the title and the description
 				Value(&a.Systems).
 				Validate(func(v []string) error {
 					if len(v) == 0 {
-						return fmt.Errorf("pick at least one baseline")
+						return fmt.Errorf("pick at least one system")
 					}
 					return nil
 				}),
 
 			huh.NewInput().
 				Title("Limit").
-				Description("Optional cap on the number of questions, for a smoke run.").
-				Placeholder("(no limit)").
+				Description("Optional. Only the first N questions.").
+				Placeholder("all").
 				CharLimit(6).
 				Value(&a.Limit).
 				Validate(func(s string) error {
@@ -418,9 +418,9 @@ func newCommandForm(verb string, sources []string) (*huh.Form, *commandAnswers) 
 		return form(huh.NewGroup(
 			huh.NewConfirm().
 				Title("Drop and recreate the schema?").
-				Description("--rebuild destroys the current tables, indexes and graph before recreating them.").
+				Description("Yes deletes all indexed data, then creates empty tables. No creates only what is missing.").
 				Affirmative("Yes, rebuild").
-				Negative("No, create if missing").
+				Negative("No, keep data").
 				Value(&a.Rebuild),
 		).Title("init-db")), a
 
@@ -428,7 +428,7 @@ func newCommandForm(verb string, sources []string) (*huh.Form, *commandAnswers) 
 		return form(huh.NewGroup(
 			huh.NewNote().
 				Title("sources").
-				Description("Lists the distinct source ids in the property graph. No options."),
+				Description("Lists the indexed folders with their id, documents and facts. No options."),
 		).Title("sources")), a
 	}
 

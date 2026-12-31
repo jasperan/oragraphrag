@@ -150,6 +150,17 @@ func findProjectDir(start string) string {
 	}
 }
 
+// ExitError is a run that ended with a non-zero status.
+type ExitError struct {
+	Code int
+	msg  string
+}
+
+func (e *ExitError) Error() string { return e.msg }
+
+// ExitCode lets a caller pass the status through unchanged.
+func (e *ExitError) ExitCode() int { return e.Code }
+
 // Describe renders the invocation for display. It never contains a secret,
 // because secrets travel by environment, not argv.
 func (r Runner) Describe(args []string) string {
@@ -256,7 +267,7 @@ func (r Runner) Stream(ctx context.Context, args []string, emit func(Line)) erro
 				msg += ": " + firstNonEmpty(stderrLines)
 			}
 			mu.Unlock()
-			return errors.New(msg)
+			return &ExitError{Code: exit.ExitCode(), msg: msg}
 		}
 		return waitErr
 	}

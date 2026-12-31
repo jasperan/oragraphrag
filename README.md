@@ -5,6 +5,8 @@ extracts facts, links them into a property graph, and answers questions with cit
 tables, the graph, the vector indexes and the embedding model all live in the same free
 container.
 
+[Website](https://jasperan.github.io/oragraphrag/) · [Quickstart](#quickstart) · [Benchmark](#benchmark)
+
 ![A question about why something fails gives causal links the highest weight in the graph](docs/ask-why.png)
 
 It is for people who want to try graph retrieval on Oracle, read how it works, or measure it
