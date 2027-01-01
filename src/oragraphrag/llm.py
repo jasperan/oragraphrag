@@ -1,4 +1,4 @@
-"""LLM adapter: oci_grok | ollama backends. Used by extract and answer modules.
+"""LLM adapter: oci_grok | ollama | muse_glimmer backends. Used by extract and answer modules.
 
 The adapter is async-first. Backends conform to a narrow protocol with one
 method (`complete`) that returns either text or a JSON object depending on
@@ -22,7 +22,7 @@ from tenacity import (
     wait_exponential,
 )
 
-from oragraphrag.config import Config, OciGrokConfig, OllamaConfig
+from oragraphrag.config import Config, MuseGlimmerConfig, OciGrokConfig, OllamaConfig
 from oragraphrag.extract import strip_markdown_fence
 
 
@@ -82,6 +82,77 @@ class OllamaBackend:
         """Close the underlying http client if we created it ourselves."""
         if self._http_owned and self._http is not None:
             # Only call aclose on real httpx.AsyncClient instances; stubs may not have it.
+            close = getattr(self._http, "aclose", None)
+            if close is not None:
+                await close()
+
+
+class MuseGlimmerBackend:
+    """OpenAI-compatible chat completions for a local Muse-Glimmer server.
+
+    The model always thinks first; thinking arrives in `reasoning_content` and
+    the answer in `content`, and thinking counts against `max_tokens`. A reply
+    that runs out of budget comes back as HTTP 200 with `content: null` and
+    `finish_reason: "length"`: that is raised as a config error, not retried.
+    `temperature` is ignored so the server's recommended sampling applies.
+    """
+
+    def __init__(
+        self,
+        cfg: MuseGlimmerConfig,
+        http: _HttpClient | None = None,
+    ):
+        self.cfg = cfg
+        self._http_owned = http is None
+        self._http = (
+            http
+            if http is not None
+            else httpx.AsyncClient(timeout=cfg.request_timeout_s)
+        )
+
+    async def complete(
+        self,
+        prompt: str,
+        *,
+        schema: dict | None = None,
+        temperature: float = 0.0,
+    ) -> str | dict:
+        payload: dict[str, Any] = {
+            "model": self.cfg.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": self.cfg.max_tokens,
+            "reasoning_effort": self.cfg.reasoning_effort,
+            "stream": False,
+        }
+        if schema is not None:
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "response", "schema": schema, "strict": True},
+            }
+        url = f"{self.cfg.base_url.rstrip('/')}/chat/completions"
+        resp = await self._http.post(url, json=payload, timeout=self.cfg.request_timeout_s)
+        resp.raise_for_status()
+        choice = resp.json()["choices"][0]
+        content = (choice.get("message") or {}).get("content")
+        if not isinstance(content, str) or not content.strip():
+            finish = choice.get("finish_reason")
+            if finish == "length":
+                raise LLMConfigError(
+                    f"muse_glimmer returned no answer: its reasoning used the "
+                    f"{self.cfg.max_tokens}-token max_tokens budget "
+                    f"(finish_reason=length). Raise llm.muse_glimmer.max_tokens."
+                )
+            raise LLMError(f"muse_glimmer returned no answer (finish_reason={finish!r})")
+        if schema is not None:
+            try:
+                return json.loads(strip_markdown_fence(content))
+            except json.JSONDecodeError as e:
+                raise LLMError(f"muse_glimmer returned non-JSON when schema requested: {e}") from e
+        return content
+
+    async def aclose(self) -> None:
+        """Close the underlying http client if we created it ourselves."""
+        if self._http_owned and self._http is not None:
             close = getattr(self._http, "aclose", None)
             if close is not None:
                 await close()
@@ -247,6 +318,8 @@ class LLM:
             )
         if provider == "oci_grok":
             return OciGrokBackend(self.cfg.llm.oci_grok, self.cfg.llm.request_timeout_s)
+        if provider == "muse_glimmer":
+            return MuseGlimmerBackend(self.cfg.llm.muse_glimmer, http=self._http)
         raise LLMError(f"unsupported provider: {provider}")
 
     async def complete(

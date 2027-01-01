@@ -89,6 +89,8 @@ async def run_suite(
         "config": {
             "llm": cfg.llm.oci_grok.model
             if cfg.llm.provider == "oci_grok"
+            else cfg.llm.muse_glimmer.model
+            if cfg.llm.provider == "muse_glimmer"
             else cfg.llm.ollama.model,
             "embeddings": f"{cfg.embeddings.provider}, {cfg.embeddings.dim} dimensions",
             "evidence_per_question": cfg.retrieval.pagerank.top_m_entities,
