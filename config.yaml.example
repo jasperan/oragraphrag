@@ -7,6 +7,12 @@ llm:
   ollama:
     base_url: http://localhost:11434
     model: qwen3.5:35b-a3b
+  muse_glimmer:                 # local OpenAI-compatible server; see README
+    base_url: http://127.0.0.1:8020/v1
+    model: muse-glimmer
+    max_tokens: 4096            # its thinking counts against this; 4096 or more
+    reasoning_effort: low       # low | medium | high | xhigh
+    request_timeout_s: 600.0
   fallback_on_outage: false
   request_timeout_s: 180.0
   max_retries: 5

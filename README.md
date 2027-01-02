@@ -126,6 +126,16 @@ setting can be overridden from the environment, for example `OGR__RETRIEVAL__AMP
   `OCI_COMPARTMENT_ID`. Without that file it uses the instance principal of an OCI machine.
 - **Ollama**: `docker compose --profile ollama up -d`, pull a model, and set
   `OGR__LLM__PROVIDER=ollama`. Small models extract fewer facts.
+- **Muse-Glimmer** (local, opt-in): set `OGR__LLM__PROVIDER=muse_glimmer` (or
+  `llm.provider: muse_glimmer` in `config.yaml`). It talks to an OpenAI-compatible server
+  at `http://127.0.0.1:8020/v1` with model `muse-glimmer` and no API key, a 600 s
+  timeout, `max_tokens` 4096, `reasoning_effort: low` and the server's own sampling
+  settings; change the URL with `OGR__LLM__MUSE_GLIMMER__BASE_URL`. The model is text-only
+  and has no embeddings; it does not run in Ollama or llama.cpp, and needs its own server
+  (ExLlamaV3 through TabbyAPI, about 8.7 GB of free GPU memory). Add `--served-model-name muse-glimmer --port 8020 --disable-auth true --max-seq-len 32768` to the model page's
+  TabbyAPI start command, and keep it on `127.0.0.1`, because it has no login. It always thinks first,
+  so keep `max_tokens` at 4096 or more: a smaller budget returns no answer. See
+  [oracomputing/Muse-Glimmer-1.5-30B-Ora-1.9bpw-OR](https://huggingface.co/oracomputing/Muse-Glimmer-1.5-30B-Ora-1.9bpw-OR).
 
 ### Your own Oracle database
 

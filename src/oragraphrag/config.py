@@ -31,10 +31,21 @@ class OllamaConfig(_Section):
     model: str = "qwen3.5:35b-a3b"
 
 
+class MuseGlimmerConfig(_Section):
+    """Local Muse-Glimmer server (ExLlamaV3 through TabbyAPI, OpenAI-compatible)."""
+
+    base_url: str = "http://127.0.0.1:8020/v1"
+    model: str = "muse-glimmer"
+    max_tokens: int = 4096
+    reasoning_effort: Literal["low", "medium", "high", "xhigh"] = "low"
+    request_timeout_s: float = 600.0
+
+
 class LlmConfig(_Section):
-    provider: Literal["oci_grok", "ollama"] = "oci_grok"
+    provider: Literal["oci_grok", "ollama", "muse_glimmer"] = "oci_grok"
     oci_grok: OciGrokConfig = Field(default_factory=OciGrokConfig)
     ollama: OllamaConfig = Field(default_factory=OllamaConfig)
+    muse_glimmer: MuseGlimmerConfig = Field(default_factory=MuseGlimmerConfig)
     fallback_on_outage: bool = False
     request_timeout_s: float = 180.0
     max_retries: int = 5

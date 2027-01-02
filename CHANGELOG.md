@@ -5,6 +5,7 @@
 ### Added
 
 - A website in `site/`, deployed to GitHub Pages.
+- `llm.provider: muse_glimmer` for a local Muse-Glimmer server (OpenAI-compatible, text-only).
 - Terminal UI: `ctrl+e` changes the connection, `esc` stops a run, the output scrolls, and
   `--explain` works with `--command query`.
 - `query` says so when nothing is indexed, and shows that it is working.
